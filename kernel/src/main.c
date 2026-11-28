@@ -74,6 +74,7 @@ void kmain(void) {
     // Ensure we got a framebuffer.
     if (framebuffer_request.response == NULL
      || framebuffer_request.response->framebuffer_count < 1) {
+        // Stop everything if there is no framebuffer found
         hcf();
     }
 
