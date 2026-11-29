@@ -1,5 +1,5 @@
-#define 0x3F8
-// apparently this should map to com1
+#include "io.h"
+#define PORT 0x3f8          // COM1
 
 static int init_serial() {
    outb(PORT + 1, 0x00);    // Disable all interrupts
@@ -21,16 +21,4 @@ static int init_serial() {
    // (not-loopback with IRQs enabled and OUT#1 and OUT#2 bits enabled)
    outb(PORT + 4, 0x0F);
    return 0;
-}
-
-// I'm not adding the serial recieve now because i don't need it yet (may this not be a regret)
-
-int is_transmit_empty() {
-   return inb(PORT + 5) & 0x20;
-}
-
-void write_serial(char a) {
-   while (is_transmit_empty() == 0);
-
-   outb(PORT,a);
 }
