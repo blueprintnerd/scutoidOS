@@ -1,0 +1,447 @@
+#include "interp.h"
+#include "scone.h"
+#include "script.h"
+
+// The modules written in C++: math, random, time, scone and fb.
+// To add a module: write its functions, then add it to `modules` at the bottom.
+
+namespace py {
+
+namespace {
+
+bool numbers(Args &a) {
+    for (int64_t i = 0; i < a.n; i++)
+        if (!a[i].is_num()) { fail("TypeError", "expected a number, not %s", type_name(a[i])); return false; }
+    return true;
+}
+bool ints(Args &a, int64_t from = 0) {
+    for (int64_t i = from; i < a.n; i++)
+        if (!a[i].is_int()) { fail("TypeError", "expected an int, not %s", type_name(a[i])); return false; }
+    return true;
+}
+
+// ---- math ----
+
+Val domain() { return fail("ValueError", "math domain error"); }
+Val m_sqrt(Args &a) { return !numbers(a) ? Val() : a[0].num() < 0 ? domain() : Val::real(d_sqrt(a[0].num())); }
+Val m_sin(Args &a) { return numbers(a) ? Val::real(d_sin(a[0].num())) : Val(); }
+Val m_cos(Args &a) { return numbers(a) ? Val::real(d_cos(a[0].num())) : Val(); }
+Val m_tan(Args &a) { return numbers(a) ? Val::real(d_sin(a[0].num()) / d_cos(a[0].num())) : Val(); }
+Val m_atan(Args &a) { return numbers(a) ? Val::real(d_atan2(a[0].num(), 1)) : Val(); }
+Val m_atan2(Args &a) { return numbers(a) ? Val::real(d_atan2(a[0].num(), a[1].num())) : Val(); }
+Val m_exp(Args &a) { return numbers(a) ? Val::real(d_exp(a[0].num())) : Val(); }
+Val m_log(Args &a) {
+    if (!numbers(a)) return Val();
+    if (a[0].num() <= 0 || (a.n > 1 && a[1].num() <= 0)) return domain();
+    double r = d_log(a[0].num());
+    return Val::real(a.n > 1 ? r / d_log(a[1].num()) : r);
+}
+Val m_pow(Args &a) { return numbers(a) ? Val::real(d_pow(a[0].num(), a[1].num())) : Val(); }
+Val m_hypot(Args &a) { return numbers(a) ? Val::real(d_sqrt(a[0].num() * a[0].num() + a[1].num() * a[1].num())) : Val(); }
+Val to_whole(double d) {
+    if (!(d > -9e18 && d < 9e18)) return fail("OverflowError", "cannot convert that float to an integer");
+    return Val::integer(static_cast<int64_t>(d));
+}
+Val m_floor(Args &a) { return !numbers(a) ? Val() : a[0].is_int() ? Val::integer(a[0].i) : to_whole(d_floor(a[0].f)); }
+Val m_ceil(Args &a) { return !numbers(a) ? Val() : a[0].is_int() ? Val::integer(a[0].i) : to_whole(-d_floor(-a[0].f)); }
+Val m_fabs(Args &a) { return numbers(a) ? Val::real(a[0].num() < 0 ? -a[0].num() : a[0].num()) : Val(); }
+Val m_radians(Args &a) { return numbers(a) ? Val::real(a[0].num() * (3.141592653589793 / 180)) : Val(); }
+Val m_degrees(Args &a) { return numbers(a) ? Val::real(a[0].num() * (180 / 3.141592653589793)) : Val(); }
+Val m_gcd(Args &a) {
+    if (!ints(a)) return Val();
+    uint64_t x = a[0].i < 0 ? 0 - static_cast<uint64_t>(a[0].i) : static_cast<uint64_t>(a[0].i);
+    uint64_t y = a[1].i < 0 ? 0 - static_cast<uint64_t>(a[1].i) : static_cast<uint64_t>(a[1].i);
+    while (y) { uint64_t t = x % y; x = y; y = t; }
+    return Val::integer(static_cast<int64_t>(x));
+}
+const NativeDef math_functions[] = {
+    {"sqrt", m_sqrt, 1, 1}, {"sin", m_sin, 1, 1}, {"cos", m_cos, 1, 1}, {"tan", m_tan, 1, 1}, {"atan", m_atan, 1, 1},
+    {"atan2", m_atan2, 2, 2}, {"exp", m_exp, 1, 1}, {"log", m_log, 1, 2}, {"pow", m_pow, 2, 2},
+    {"hypot", m_hypot, 2, 2}, {"floor", m_floor, 1, 1}, {"ceil", m_ceil, 1, 1}, {"fabs", m_fabs, 1, 1},
+    {"radians", m_radians, 1, 1}, {"degrees", m_degrees, 1, 1}, {"gcd", m_gcd, 2, 2}, {nullptr, nullptr, 0, 0},
+};
+
+// ---- random (not for secrets) ----
+
+uint64_t next_random() {
+    uint64_t z = S->random += 0x9E3779B97F4A7C15ull;        // splitmix64
+    z = (z ^ z >> 30) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ z >> 27) * 0x94D049BB133111EBull;
+    return z ^ z >> 31;
+}
+double unit() { return static_cast<double>(next_random() >> 11) / 9007199254740992.0; }
+// 0 <= result < n; n == 0 means the full 64 bits
+uint64_t below(uint64_t n) { return n ? next_random() % n : next_random(); }
+Val r_random(Args &) { return Val::real(unit()); }
+Val r_seed(Args &a) { uint64_t h = __builtin_ia32_rdtsc(); if (a.n && !hash_of(a[0], &h)) return Val(); S->random = h; return Val::none(); }
+Val r_randint(Args &a) {
+    if (!ints(a)) return Val();
+    if (a[0].i > a[1].i) return fail("ValueError", "empty range for randint()");
+    uint64_t span = static_cast<uint64_t>(a[1].i) - static_cast<uint64_t>(a[0].i) + 1;
+    return Val::integer(static_cast<int64_t>(static_cast<uint64_t>(a[0].i) + below(span)));
+}
+Val r_randrange(Args &a) {
+    if (!ints(a)) return Val();
+    int64_t low = a.n > 1 ? a[0].i : 0, high = a.n > 1 ? a[1].i : a[0].i;
+    if (low >= high) return fail("ValueError", "empty range for randrange()");
+    return Val::integer(static_cast<int64_t>(static_cast<uint64_t>(low) + below(static_cast<uint64_t>(high) - static_cast<uint64_t>(low))));
+}
+Val r_uniform(Args &a) { return numbers(a) ? Val::real(a[0].num() + (a[1].num() - a[0].num()) * unit()) : Val(); }
+Val r_choice(Args &a) {
+    Val n = length(a[0]);
+    if (!n) return n;
+    if (n.i <= 0) return fail("IndexError", "cannot choose from an empty sequence");
+    return get_item(a[0], Val::integer(static_cast<int64_t>(below(static_cast<uint64_t>(n.i)))));
+}
+Val r_shuffle(Args &a) {
+    if (a[0].t != LIST) return fail("TypeError", "shuffle() needs a list");
+    Vec<Val> &v = a[0].list()->v;
+    for (int64_t i = v.n - 1; i > 0; i--) {
+        auto j = static_cast<int64_t>(below(static_cast<uint64_t>(i) + 1));
+        Val t = v[i]; v[i] = v[j]; v[j] = t;
+    }
+    return Val::none();
+}
+const NativeDef random_functions[] = {
+    {"random", r_random, 0, 0}, {"seed", r_seed, 0, 1}, {"randint", r_randint, 2, 2}, {"randrange", r_randrange, 1, 2},
+    {"uniform", r_uniform, 2, 2}, {"choice", r_choice, 1, 1}, {"shuffle", r_shuffle, 1, 1}, {nullptr, nullptr, 0, 0},
+};
+
+// ---- time. There's no clock driver yet, so time() counts from boot. ----
+
+Val t_time(Args &) { return Val::real(static_cast<double>(uptime_ms()) / 1000); }
+Val t_sleep(Args &a) {
+    if (!numbers(a)) return Val();
+    double ms = a[0].num() * 1000;
+    if (!(ms >= 0)) return fail("ValueError", "sleep length must be non-negative");
+    sleep_ms(ms > 1e15 ? 1000000000000000ull : static_cast<uint64_t>(ms));
+    return Val::none();
+}
+const NativeDef time_functions[] = {
+    {"time", t_time, 0, 0}, {"monotonic", t_time, 0, 0}, {"perf_counter", t_time, 0, 0}, {"sleep", t_sleep, 1, 1},
+    {nullptr, nullptr, 0, 0},
+};
+
+// ---- scone: talk to the rest of the system ----
+
+Val o_run(Args &a) {
+    if (a[0].t != STR) return fail("TypeError", "run() needs a string");
+    const char *argv[] = {"shell", "-c", a[0].str()->s};
+    run_program("shell", 3, argv);
+    return Val::none();
+}
+Val o_clear(Args &) { console_clear(); return Val::none(); }
+Val o_mem(Args &) {
+    auto *t = make<List>(TUPLE);
+    Val out = t;
+    t->v.push(Val::integer(static_cast<int64_t>(heap_used())));
+    t->v.push(Val::integer(static_cast<int64_t>(heap_total())));
+    return out;
+}
+// ---- fb: the framebuffer ----
+// Everything draws to a hidden buffer. fb.flush() puts it on the screen.
+
+bool ready() {
+    if (gfx_begin()) return true;
+    fail("OSError", "no usable framebuffer");
+    return false;
+}
+// Coordinates can be floats, and are kept in a range that can't overflow.
+int coord(const Val &v) {
+    double d = d_floor(v.num());
+    return d > 100000 ? 100000 : d < -100000 ? -100000 : d == d ? static_cast<int>(d) : 0;
+}
+uint32_t colour(const Val &v) { return v.is_int() ? static_cast<uint32_t>(v.i & 0xFFFFFF) : 0; }
+#define FB_ARGS() if (!numbers(a) || !ready()) return Val()
+
+Val g_width(Args &) { return Val::integer(gfx_width()); }
+Val g_height(Args &) { return Val::integer(gfx_height()); }
+Val g_clear(Args &a) {
+    FB_ARGS();
+    gfx_rect(0, 0, gfx_width(), gfx_height(), 0, a.n ? colour(a[0]) : 0);
+    return Val::none();
+}
+Val g_pixel(Args &a) { FB_ARGS(); gfx_rect(coord(a[0]), coord(a[1]), 1, 1, 0, colour(a[2])); return Val::none(); }
+Val g_get(Args &a) { FB_ARGS(); return Val::integer(gfx_get(coord(a[0]), coord(a[1]))); }
+Val g_rect(Args &a) {
+    FB_ARGS();
+    gfx_rect(coord(a[0]), coord(a[1]), coord(a[2]), coord(a[3]), a.n > 5 ? coord(a[5]) : 0, colour(a[4]));
+    return Val::none();
+}
+// The same order as in scone.h, with the radius before the colour.
+Val c_gfx_rect(Args &a) {
+    FB_ARGS();
+    gfx_rect(coord(a[0]), coord(a[1]), coord(a[2]), coord(a[3]), coord(a[4]), colour(a[5]));
+    return Val::none();
+}
+Val g_frame(Args &a) {
+    FB_ARGS();
+    int x = coord(a[0]), y = coord(a[1]), w = coord(a[2]), h = coord(a[3]);
+    uint32_t c = colour(a[4]);
+    if (w <= 0 || h <= 0) return Val::none();
+    gfx_rect(x, y, w, 1, 0, c);
+    gfx_rect(x, y + h - 1, w, 1, 0, c);
+    gfx_rect(x, y, 1, h, 0, c);
+    gfx_rect(x + w - 1, y, 1, h, 0, c);
+    return Val::none();
+}
+Val g_line(Args &a) {
+    FB_ARGS();
+    gfx_line(coord(a[0]), coord(a[1]), coord(a[2]), coord(a[3]), colour(a[4]));
+    return Val::none();
+}
+Val g_ellipse(Args &a) {
+    FB_ARGS();
+    int w = coord(a[2]), h = coord(a[3]);
+    if (w > 10000 || h > 10000) return fail("ValueError", "ellipse is too big");
+    gfx_ellipse(coord(a[0]), coord(a[1]), w, h, colour(a[4]), a.n < 6 || truthy(a[5]) == 1);
+    return Val::none();
+}
+Val g_circle(Args &a) {     // x and y are the centre
+    FB_ARGS();
+    int r = coord(a[2]);
+    if (r > 5000) return fail("ValueError", "circle is too big");
+    gfx_ellipse(coord(a[0]) - r, coord(a[1]) - r, 2 * r + 1, 2 * r + 1, colour(a[3]), a.n < 5 || truthy(a[4]) == 1);
+    return Val::none();
+}
+Val g_text(Args &a) {       // a line is 16 pixels tall, times scale
+    if (!a[0].is_num() || !a[1].is_num() || !a[3].is_int() || (a.n > 4 && !a[4].is_int()))
+        return fail("TypeError", "use text(x, y, text, colour, scale=1)");
+    if (!ready()) return Val();
+    Val s = to_str(a[2]);
+    if (!s) return s;
+    int64_t scale = a.n > 4 ? a[4].i : 1;
+    gfx_text(coord(a[0]), coord(a[1]), s.str()->s, static_cast<size_t>(s.str()->n), colour(a[3]),
+             scale < 1 ? 1 : scale > 64 ? 64 : static_cast<int>(scale));
+    return Val::none();
+}
+Val g_text_width(Args &a) { // text_width(text, scale=1)
+    if (a.n > 1 && !a[1].is_int()) return fail("TypeError", "use text_width(text, scale=1)");
+    Val s = to_str(a[0]);
+    if (!s) return s;
+    int64_t scale = a.n > 1 ? a[1].i : 1;
+    return Val::integer(gfx_text_width(s.str()->s, static_cast<size_t>(s.str()->n), scale < 1 ? 1 : scale > 64 ? 64 : static_cast<int>(scale)));
+}
+Val g_font(Args &a) {       // 0 Roboto, 1 Roboto Medium, 2 Roboto Mono
+    if (!a[0].is_int() || a[0].i < 0 || a[0].i > 2) return fail("ValueError", "font() takes FONT_SANS, FONT_BOLD or FONT_MONO");
+    gfx_font(static_cast<Font>(a[0].i));
+    return Val::none();
+}
+Val c_text_width(Args &a) { // (text, length, scale=1)
+    if (a[0].t != STR || !a[1].is_int() || (a.n > 2 && !a[2].is_int())) return fail("TypeError", "use gfx_text_width(text, length, scale=1)");
+    int64_t n = a[1].i < 0 ? 0 : a[1].i > a[0].str()->n ? a[0].str()->n : a[1].i, scale = a.n > 2 ? a[2].i : 1;
+    return Val::integer(gfx_text_width(a[0].str()->s, static_cast<size_t>(n), scale < 1 ? 1 : scale > 64 ? 64 : static_cast<int>(scale)));
+}
+Val g_clip(Args &a) {       // clip(x, y, w, h) limits drawing; clip() removes the limit
+    if (a.n && a.n != 4) return fail("TypeError", "clip() takes 0 or 4 arguments");
+    FB_ARGS();
+    if (a.n) gfx_clip(coord(a[0]), coord(a[1]), coord(a[2]), coord(a[3]));
+    else gfx_clip(0, 0, gfx_width(), gfx_height());
+    return Val::none();
+}
+Val g_flush(Args &) { if (!ready()) return Val(); gfx_flush(); return Val::none(); }
+Val g_close(Args &) { gfx_end(); return Val::none(); }
+
+Val g_cursor(Args &a) {
+    if (!ready()) return Val();
+    gfx_cursor(truthy(a[0]) == 1);
+    return Val::none();
+}
+Val g_mouse(Args &) {
+    int x, y;
+    mouse_position(&x, &y);
+    auto *t = make<List>(TUPLE);
+    Val out = t;
+    t->v.push(Val::integer(x));
+    t->v.push(Val::integer(y));
+    return out;
+}
+
+// event(timeout=0): waits up to that many seconds. Returns None,
+// ("key", name) or ("mouse", x, y, buttons).
+Val g_event(Args &a) {
+    if (!numbers(a)) return Val();
+    double ms = a.n ? a[0].num() * 1000 : 0;
+    Event e = next_event(ms > 0 ? ms > 1e12 ? 1000000000000ull : static_cast<uint64_t>(ms) : 0);
+    if (e.type == Event::NONE) return Val::none();
+    auto *t = make<List>(TUPLE);
+    Val out = t;
+    if (e.type == Event::MOUSE) {
+        t->v.push(intern("mouse"));
+        t->v.push(Val::integer(e.x));
+        t->v.push(Val::integer(e.y));
+        t->v.push(Val::integer(e.buttons));
+        return out;
+    }
+    t->v.push(intern("key"));
+    const char *name = nullptr;
+    char tmp[8] = {static_cast<char>(e.key), 0};
+    switch (e.key) {
+    case '\n': name = "enter"; break;
+    case '\b': name = "backspace"; break;
+    case '\t': name = "tab"; break;
+    case 27: name = "esc"; break;
+    case KEY_UP: name = "up"; break;
+    case KEY_DOWN: name = "down"; break;
+    case KEY_LEFT: name = "left"; break;
+    case KEY_RIGHT: name = "right"; break;
+    case KEY_HOME: name = "home"; break;
+    case KEY_END: name = "end"; break;
+    case KEY_PAGEUP: name = "pageup"; break;
+    case KEY_PAGEDOWN: name = "pagedown"; break;
+    case KEY_DELETE: name = "delete"; break;
+    default:
+        if (e.key < 27) ksnprintf(tmp, sizeof tmp, "ctrl+%c", 'a' + e.key - 1);
+        name = tmp;
+    }
+    t->v.push(intern(name));
+    return out;
+}
+
+const NativeDef fb_functions[] = {
+    {"width", g_width, 0, 0}, {"height", g_height, 0, 0}, {"clear", g_clear, 0, 1}, {"pixel", g_pixel, 3, 3},
+    {"get", g_get, 2, 2}, {"rect", g_rect, 5, 6}, {"frame", g_frame, 5, 5}, {"line", g_line, 5, 5},
+    {"ellipse", g_ellipse, 5, 6}, {"circle", g_circle, 4, 5}, {"text", g_text, 4, 5}, {"text_width", g_text_width, 1, 2}, {"font", g_font, 1, 1},
+    {"clip", g_clip, 0, 4},
+    {"flush", g_flush, 0, 0}, {"close", g_close, 0, 0}, {"cursor", g_cursor, 1, 1}, {"mouse", g_mouse, 0, 0},
+    {"event", g_event, 0, 1}, {nullptr, nullptr, 0, 0},
+};
+
+// ---- the functions from user/lib/scone.h, under the same names ----
+
+Val c_kprintf(Args &a) {
+    if (a[0].t != STR) return fail("TypeError", "kprintf() needs a format string first");
+    auto *t = make<List>(TUPLE);
+    Val rest = t;
+    for (int64_t i = 1; i < a.n; i++) t->v.push(a[i]);
+    Val s = percent_format(a[0], rest);
+    if (!s) return s;
+    console_write(s.str()->s, static_cast<size_t>(s.str()->n));
+    return Val::none();
+}
+Val c_readline(Args &a) {       // None on Ctrl+C or Ctrl+D
+    if (a.n && a[0].t != STR) return fail("TypeError", "readline() needs a string");
+    if (gfx_active()) return fail("RuntimeError", "readline() can't be used while graphics are showing");
+    char line[512];
+    long n = readline(a.n ? a[0].str()->s : "", line, sizeof line);
+    return n < 0 ? Val::none() : new_str(line, n);
+}
+// Ordinary keys are chars, so they compare with 'g'. The rest are KEY_UP and so on.
+Val key_value(int key) { return key < 128 ? new_char(static_cast<char>(key)) : Val::integer(key); }
+Val c_read_key(Args &) { return key_value(read_key()); }
+Val c_next_event(Args &a) {
+    if (!ints(a)) return Val();
+    Event e = next_event(a[0].i < 0 ? 0 : static_cast<uint64_t>(a[0].i));
+    Val scone = import_module(intern("scone"));
+    Val cls = scone ? get_attr(scone, intern("Event")) : Val();
+    if (!cls) return cls;
+    Val attrs = make<Dict>(DICT);
+    set_attr_in(attrs, "type", Val::integer(e.type));
+    set_attr_in(attrs, "key", e.type == Event::KEY ? key_value(e.key) : Val::integer(0));
+    set_attr_in(attrs, "x", Val::integer(e.x));
+    set_attr_in(attrs, "y", Val::integer(e.y));
+    set_attr_in(attrs, "buttons", Val::integer(e.buttons));
+    return make<Inst>(cls, attrs);
+}
+Val c_input_clear(Args &) { input_clear(); return Val::none(); }
+Val c_uptime_ms(Args &) { return Val::integer(static_cast<int64_t>(uptime_ms())); }
+Val c_sleep_ms(Args &a) {
+    if (!ints(a)) return Val();
+    if (a[0].i > 0) sleep_ms(static_cast<uint64_t>(a[0].i));
+    return Val::none();
+}
+Val c_heap_total(Args &) { return Val::integer(static_cast<int64_t>(heap_total())); }
+Val c_heap_used(Args &) { return Val::integer(static_cast<int64_t>(heap_used())); }
+Val c_run_program(Args &a) {    // run_program("hello", ["hello", "Bob"]) -> did it work?
+    if (a[0].t != STR) return fail("TypeError", "run_program() needs a name");
+    const char *argv[32] = {a[0].str()->s};
+    int argc = 1;
+    if (a.n > 1) {
+        if (a[1].t != LIST && a[1].t != TUPLE) return fail("TypeError", "run_program()'s arguments must be a list");
+        if (a[1].list()->v.n > 32) return fail("ValueError", "run_program() takes at most 32 arguments");
+        argc = 0;
+        for (Val &v : a[1].list()->v) {
+            if (v.t != STR) return fail("TypeError", "run_program()'s arguments must be strings");
+            argv[argc++] = v.str()->s;
+        }
+    }
+    return Val::boolean(run_program(a[0].str()->s, argc, argv));
+}
+Val c_gfx_begin(Args &) { return Val::boolean(gfx_begin()); }
+Val c_gfx_active(Args &) { return Val::boolean(gfx_active()); }
+Val c_gfx_text(Args &a) {       // (x, y, text, length, colour, scale=1)
+    if (!a[0].is_num() || !a[1].is_num() || a[2].t != STR || !a[3].is_int() || !a[4].is_int() || (a.n > 5 && !a[5].is_int()))
+        return fail("TypeError", "use gfx_text(x, y, text, length, colour, scale=1)");
+    if (!ready()) return Val();
+    int64_t n = a[3].i < 0 ? 0 : a[3].i > a[2].str()->n ? a[2].str()->n : a[3].i, scale = a.n > 5 ? a[5].i : 1;
+    gfx_text(coord(a[0]), coord(a[1]), a[2].str()->s, static_cast<size_t>(n), colour(a[4]),
+             scale < 1 ? 1 : scale > 64 ? 64 : static_cast<int>(scale));
+    return Val::none();
+}
+
+const NativeDef scone_functions[] = {
+    {"run", o_run, 1, 1}, {"clear", o_clear, 0, 0}, {"mem", o_mem, 0, 0},
+    {"kprintf", c_kprintf, 1, -1}, {"console_clear", o_clear, 0, 0}, {"readline", c_readline, 0, 1},
+    {"read_key", c_read_key, 0, 0}, {"next_event", c_next_event, 1, 1}, {"input_clear", c_input_clear, 0, 0},
+    {"mouse_position", g_mouse, 0, 0}, {"uptime_ms", c_uptime_ms, 0, 0}, {"sleep_ms", c_sleep_ms, 1, 1},
+    {"heap_total", c_heap_total, 0, 0}, {"heap_used", c_heap_used, 0, 0}, {"run_program", c_run_program, 1, 2},
+    {"gfx_begin", c_gfx_begin, 0, 0}, {"gfx_end", g_close, 0, 0}, {"gfx_active", c_gfx_active, 0, 0},
+    {"gfx_width", g_width, 0, 0}, {"gfx_height", g_height, 0, 0}, {"gfx_clip", g_clip, 4, 4},
+    {"gfx_rect", c_gfx_rect, 6, 6}, {"gfx_get", g_get, 2, 2}, {"gfx_line", g_line, 5, 5},
+    {"gfx_ellipse", g_ellipse, 5, 6}, {"gfx_text", c_gfx_text, 5, 6}, {"gfx_text_width", c_text_width, 2, 3}, {"gfx_font", g_font, 1, 1},
+    {"gfx_flush", g_flush, 0, 0},
+    {"gfx_cursor", g_cursor, 1, 1}, {nullptr, nullptr, 0, 0},
+};
+
+void add_scone_constants(const Val &attrs) {
+    const struct { const char *name; int key; } keys[] = {
+        {"KEY_UP", KEY_UP}, {"KEY_DOWN", KEY_DOWN}, {"KEY_LEFT", KEY_LEFT}, {"KEY_RIGHT", KEY_RIGHT}, {"KEY_HOME", KEY_HOME},
+        {"KEY_END", KEY_END}, {"KEY_PAGEUP", KEY_PAGEUP}, {"KEY_PAGEDOWN", KEY_PAGEDOWN}, {"KEY_DELETE", KEY_DELETE}};
+    for (auto &k : keys) set_attr_in(attrs, k.name, Val::integer(k.key));
+    auto *c = make<Class>();
+    Val cls = c;
+    c->name = intern("Event");
+    c->base = Val::none();
+    c->attrs = make<Dict>(DICT);
+    set_attr_in(c->attrs, "NONE", Val::integer(Event::NONE));
+    set_attr_in(c->attrs, "KEY", Val::integer(Event::KEY));
+    set_attr_in(c->attrs, "MOUSE", Val::integer(Event::MOUSE));
+    set_attr_in(attrs, "Event", cls);
+}
+
+const struct { const char *name; const NativeDef *functions; } modules[] = {
+    {"math", math_functions}, {"random", random_functions}, {"time", time_functions},
+    {"scone", scone_functions}, {"fb", fb_functions},
+};
+
+}
+
+Val import_native(const char *name) {
+    for (auto &m : modules) {
+        if (strcmp(m.name, name)) continue;
+        auto *mod = make<Module>();
+        Val out = mod;
+        mod->name = new_str(name);
+        mod->attrs = make<Dict>(DICT);
+        for (const NativeDef *d = m.functions; d->name; d++) set_attr_in(mod->attrs, d->name, Val(make<Native>(d)));
+        if (m.functions == math_functions) {
+            set_attr_in(mod->attrs, "pi", Val::real(3.141592653589793));
+            set_attr_in(mod->attrs, "e", Val::real(2.718281828459045));
+            set_attr_in(mod->attrs, "inf", Val::real(__builtin_inf()));
+            set_attr_in(mod->attrs, "nan", Val::real(__builtin_nan("")));
+        }
+        if (m.functions == scone_functions || m.functions == fb_functions) {
+            set_attr_in(mod->attrs, "FONT_SANS", Val::integer(FONT_SANS));
+            set_attr_in(mod->attrs, "FONT_BOLD", Val::integer(FONT_BOLD));
+            set_attr_in(mod->attrs, "FONT_MONO", Val::integer(FONT_MONO));
+        }
+        if (m.functions == scone_functions) {
+            set_attr_in(mod->attrs, "argv", S->argv);
+            add_scone_constants(mod->attrs);
+        }
+        return out;
+    }
+    return Val();
+}
+
+}

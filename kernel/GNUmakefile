@@ -22,7 +22,9 @@ CXXFLAGS := -g -O2 -pipe -Wall -Wextra -std=gnu++20 \
     -mno-sse2 \
     -mno-red-zone \
     -mcmodel=kernel \
-    -Isrc
+    -fno-threadsafe-statics \
+    -MMD -MP \
+    -Isrc -I../shared
 
 LDFLAGS := -m elf_x86_64 \
     -nostdlib \
@@ -32,7 +34,7 @@ LDFLAGS := -m elf_x86_64 \
     -T linker.ld
 
 CXXFILES := $(shell find src -type f -name '*.cpp')
-OBJ := $(patsubst src/%.cpp,obj/%.cpp.o,$(CXXFILES))
+OBJ := $(patsubst src/%.cpp,obj/%.cpp.o,$(CXXFILES)) obj/klib.o obj/entry.o
 
 .PHONY: all clean
 all: $(OUTPUT)
@@ -44,6 +46,16 @@ $(OUTPUT): linker.ld $(OBJ)
 obj/%.cpp.o: src/%.cpp
 	mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+obj/klib.o: ../shared/klib.cpp
+	mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+obj/entry.o: src/entry.S
+	mkdir -p $(dir $@)
+	$(CXX) -c $< -o $@
+
+-include $(OBJ:.o=.d)
 
 clean:
 	rm -rf bin obj

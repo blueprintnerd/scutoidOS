@@ -1,0 +1,24 @@
+OverflowError: integer too big (scone integers are 64-bit)
+OverflowError: integer too big (scone integers are 64-bit)
+OverflowError: integer too big (scone integers are 64-bit)
+OverflowError: integer too big (scone integers are 64-bit)
+MemoryError: not enough memory
+MemoryError: not enough memory
+ValueError: chr() only does 0 to 127 in scone python
+TypeError: unexpected keyword argument 'foo'
+TypeError: upper() needs a string
+AttributeError: 'type' object has no attribute 'append'
+EOFError: end of input
+TypeError: f() missing required argument: 'a'
+TypeError: f() takes 1 positional arguments but 2 were given
+TypeError: f() got an unexpected keyword argument 'b'
+TypeError: f() got multiple values for argument 'a'
+café 2
+[ran: echo hi there]
+1 []
+True
+[91m  test, line 33
+  test, line 30, in broken
+  test, line 30, in broken
+  test, line 31, in broken
+IndexError: list index out of range[0m

@@ -1,0 +1,6 @@
+kernel/bin/
+kernel/obj/
+user/bin/
+user/obj/
+esp/
+limine/

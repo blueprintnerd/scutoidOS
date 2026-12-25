@@ -1,0 +1,27 @@
+5 0 2.0 1.5 True hi A '\x00' <class 'char'> <class 'int'>
+3
+3
+TypeError: x should be int, not str (use int(...))
+3
+TypeError: age should be int, not str (use int(...))
+B 67 1 True True True False xB Bx
+C 67 1 True True False 1 True
+67 d q
+ValueError: char(): a char is exactly one character, not 2
+ValueError: char(): a char must be 0 to 127, not 300
+5 12 2 None True b
+TypeError: a should be int, not str (use int(...))
+TypeError: broken()'s result should be int, not NoneType
+TypeError: oops()'s result should be nothing (void), not int
+[0, 0, 9, 0, 0] [1, 2, 1] [1.0, 2.0, 0.0] Bob
+ValueError: n has room for 2 characters, not 3
+2
+(['a', 'b'], 2) ['a', 'b'] 67
+9
+q 5 4
+H.i.
+42     7|ab   |cC 99 ff C 1.50 %
+TypeError: not enough arguments for format string
+? [ran: echo]
+256 2 True None True True
+A is 65
