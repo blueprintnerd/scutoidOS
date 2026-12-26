@@ -19,8 +19,6 @@ static void side_text(const char *text) {
     ui_text(b.x, b.y + (b.h - 16) / 2, text, theme.text);
 }
 
-// ---- restyled buttons: change `theme`, make the button, change it back ----
-
 static bool color_button(const char *text, uint32_t normal, uint32_t hover, uint32_t down) {
     theme.button = theme.border = normal;
     theme.button_hover = hover;

@@ -76,6 +76,11 @@ bool check_interrupt() {
 
 uint64_t uptime_ms() { return sys_info().uptime_ms; }
 
+int64_t unix_time() {
+    SystemInfo i = sys_info();
+    return i.boot_time ? i.boot_time + static_cast<int64_t>(i.uptime_ms / 1000) : 0;
+}
+
 void sleep_ms(uint64_t ms) {
     uint64_t end = uptime_ms() + ms;
     for (uint64_t now; (now = uptime_ms()) < end && !interrupt_requested;) {

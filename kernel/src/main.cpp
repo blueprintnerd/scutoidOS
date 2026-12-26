@@ -46,6 +46,13 @@ volatile limine_module_request module_request = {
     .internal_modules = nullptr,
 };
 
+__attribute__((used, section(".limine_requests")))
+volatile limine_date_at_boot_request date_request = {
+    .id = LIMINE_DATE_AT_BOOT_REQUEST_ID,
+    .revision = 0,
+    .response = nullptr,
+};
+
 __attribute__((used, section(".limine_requests_start")))
 volatile std::uint64_t limine_requests_start_marker[] = LIMINE_REQUESTS_START_MARKER;
 
@@ -104,6 +111,8 @@ extern "C" void kmain() {
         system_info.fb_green_shift = fb->green_mask_shift;
         system_info.fb_blue_shift = fb->blue_mask_shift;
     }
+
+    if (date_request.response) system_info.boot_time = date_request.response->timestamp;
 
     // init starts everything else.
     std::int64_t pid = task_spawn("init", "init", 5, KERNEL_PID);

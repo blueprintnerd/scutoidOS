@@ -12,11 +12,6 @@ COMMAND(help, "list the commands") {
         kprintf("  \x1b[96m%-10s\x1b[0m %s\n", next->name, next->help);
         last = next;
     }
-    if (*program_list) {
-        print("Programs:\n ");
-        for (const char *const *p = program_list; *p; p++) kprintf(" \x1b[93m%s\x1b[0m", *p);
-        print("\n");
-    }
 }
 COMMAND(cls, "clear the screen") { console_clear(); }
 
@@ -50,11 +45,13 @@ static bool ask_init(int type, const char *name = "") {
     return sys_call(INIT_PID, &m) == 0 && m.a[0];
 }
 
-COMMAND(restart, "stop a service and start it again: console, ps2, serial or shell") {
+//NOTES: this works with conosle, ps2, serial, and shell
+COMMAND(restart, "stop a service and start it again.") {
     if (argc < 2) { print("usage: restart NAME\n"); return; }
     if (!ask_init(MSG_RESTART, argv[1])) { kprintf("restart: no server called '%s'\n", argv[1]); return; }
     kprintf("%s is now pid %ld\n", argv[1], find_service(argv[1]));
 }
+
 
 COMMAND(crash, "cause a program to crash") {
     const char *how = argc > 1 ? argv[1] : "memory";
@@ -63,7 +60,7 @@ COMMAND(crash, "cause a program to crash") {
     else if (!strcmp(how, "port")) __asm__ volatile ("outb %%al, $0x64" : : "a"(0xFE));
     else if (!strcmp(how, "cli")) __asm__ volatile ("cli");
     else if (!strcmp(how, "loop")) for (;;) {}
-    else print("usage: crash [memory|kernel|port|cli|loop]\n");
+    else print("usage: crash\n");
 }
 
 COMMAND(reboot, "restart the machine") { ask_init(MSG_REBOOT); }

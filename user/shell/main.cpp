@@ -16,7 +16,6 @@ bool find_program(const char *name) {
     return false;
 }
 
-// Split on spaces in place. "Double quotes" keep spaces together.
 int split(char *s, char **argv) {
     int argc = 0;
     while (argc < MAX_ARGS) {

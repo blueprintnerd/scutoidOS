@@ -16,5 +16,6 @@ try {
     & "$qemu\qemu-system-x86_64.exe" -M q35 -m 512M `
         -drive "if=pflash,unit=0,format=raw,readonly=on,file=$qemu\share\edk2-x86_64-code.fd" `
         -drive 'format=raw,file=fat:rw:esp' `
+        -rtc base=localtime `
         -serial stdio
 } finally { Pop-Location }

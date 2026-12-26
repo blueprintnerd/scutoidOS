@@ -58,6 +58,7 @@ long readline(const char *prompt, char *buf, size_t cap, History *history = null
 
 // ---- time ----
 uint64_t uptime_ms();
+int64_t unix_time();                // seconds since 1970, or 0 if the date is unknown
 void sleep_ms(uint64_t ms);         // returns early if Ctrl+C is pressed
 
 // ---- memory ----

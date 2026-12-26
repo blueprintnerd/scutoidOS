@@ -74,6 +74,7 @@ struct Exit {
 
 struct SystemInfo {
     uint64_t uptime_ms;
+    int64_t boot_time;          // seconds since 1970 when we booted, or 0 if unknown
     uint64_t memory_total, memory_free;
     int32_t pid;                // of the caller
     // The screen. address is physical, and 0 if there isn't one we can use.

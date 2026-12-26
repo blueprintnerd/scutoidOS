@@ -2,20 +2,23 @@
 // Everything it uses is in user/lib/ui.h and user/lib/scone.h.
 #include "ui.h"
 
+//TODO: Make the apps show in the dock
+
 struct App {
-    const char *name;           // what you'd type at the prompt
+    const char *name;
     const char *label;
     uint32_t color;
     bool text;
 };
 
-// Add your own programs here.
 
 static const App apps[] = {
-    {"paint", "Paint", 0xE05561, false},
-    {"example", "Quiz", 0x8CC265, true},
-    {"ps", "Processes", 0xE5C07B, true},
-    {"componentmall", "CMall", 0x0000FF, false}
+    {"paint", "Draw", 0xE05561, false},
+    {"example", "Demo", 0x8CC265, true},
+    {"ps", "Task View", 0xE5C07B, true},
+    {"componentmall", "Components", 0x0000FF, false},
+    {"help", "Commands", 0x0000ff, true}
+
 };
 
 static bool app_button(const App &app) {
@@ -28,17 +31,28 @@ static bool app_button(const App &app) {
     return ui_clicked(b);
 }
 //REMINDER: Implementing the dock
-static bool app_dock() {
+static void app_dock() {
     int window_width = gfx_width();
     int window_height = gfx_height();
-    gfx_rect(0, 0, window_width, 32, 0, 0xD7FFEE);
+    //ClipE2E
+    gfx_clip(0, 0, gfx_width(), gfx_height());
+    int dock_loc_h = gfx_height() - 32;
+    gfx_rect(0, dock_loc_h, gfx_width(), 32, 0, 0xD9D9D9);
+
+    int64_t now = unix_time();
+    if (now) {
+        char clock[8];
+        int minutes = static_cast<int>(now / 60 % (24 * 60));
+        ksnprintf(clock, sizeof clock, "%02d:%02d", minutes / 60, minutes % 60);
+        ui_text_centered({gfx_width() - 80, dock_loc_h, 80, 32}, clock, 0x11131A);
+    }
 
 }
 
 int main(int, char **) {
-    theme.window = 0x0B3B36;
+    theme.window = 0x1E2430;
     theme.text = 0xD7DAE0;
-    theme.title = 0xC162DE;
+    theme.title = 0x0B3B36;
 
     Window w = {.title = "Launcher", .width = 380};
     char command[64] = "";
@@ -55,11 +69,13 @@ int main(int, char **) {
         }
 
         ui_space(4);
-        if (ui_input(command, sizeof command, "or type a command and press Enter")) {
+        if (ui_input(command, sizeof command, "Type a command here")) {
             run(command, true);
             command[0] = '\0';
         }
         if (ui_button("Close")) ui_close();
+        app_dock();
+
     }
     return 0;
 }
