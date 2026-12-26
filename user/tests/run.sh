@@ -13,7 +13,7 @@ for t in tests/*.py; do
     timeout 30 ./obj/test/host "$t" < /dev/null > obj/test/got 2>&1
     check obj/test/want obj/test/got "$t"
 done
-for t in tests/scone/*.py; do
+for t in tests/scone/*.py tests/scone/package/main.py; do
     timeout 30 ./obj/test/host "$t" < /dev/null > obj/test/got 2>&1
     check "${t%.py}.out" obj/test/got "$t"
 done

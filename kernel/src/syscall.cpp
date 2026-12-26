@@ -68,7 +68,7 @@ int64_t receive(int64_t from, uint64_t user_message, int64_t timeout_ms) {
         if (timeout_ms == 0) return E_TIMEOUT;
         current->state = RECEIVING;
         current->peer = from;
-        current->deadline = timeout_ms < 0 ? 0 : ticks + (static_cast<uint64_t>(timeout_ms) * TICK_HZ + 999) / 1000;
+        current->deadline = timeout_ms < 0 ? 0 : clock_ms() + static_cast<uint64_t>(timeout_ms);
         schedule();
         if (current->result) return current->result;
     }
@@ -94,7 +94,7 @@ struct Shared {
     int allowed;            // the one process, besides the creator, that may map it
     bool pinned;            // hardware knows where it is
 };
-constexpr int MAX_SHARED = 32;
+constexpr int MAX_SHARED = 128;
 Shared shared[MAX_SHARED];
 int next_shared_id = 1;
 
@@ -186,6 +186,7 @@ int64_t grant(int64_t pid, uint64_t what, uint64_t a, uint64_t b) {
         t->phys_length = b;
         break;
     case GRANT_DMA: t->dma = true; break;
+    case GRANT_KILL: t->may_kill = true; break;
     default: return E_INVALID;
     }
     if (t != current) t->driver = true;
@@ -223,7 +224,7 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
     case SYS_NOTIFY: {
         Task *t = find_task(pid);
         if (!t || t->state == ZOMBIE) return E_DEAD;
-        if (b & ~uint64_t{N_INTERRUPT | N_KILL}) return E_DENIED;       // the others only come from the kernel
+        if (b & ~uint64_t{N_INTERRUPT}) return E_DENIED;        // the others only come from the kernel
         notify(t, static_cast<uint32_t>(b));
         return 0;
     }
@@ -242,8 +243,15 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
     case SYS_KILL: {
         Task *t = find_task(pid);
         if (!t || t->state == ZOMBIE) return E_DEAD;
-        if (t == current || t->pid == INIT_PID || (t->parent != current->pid && current->pid != INIT_PID)) return E_DENIED;
+        if (t == current || t->pid == INIT_PID || (t->parent != current->pid && current->pid != INIT_PID && !current->may_kill)) return E_DENIED;
         task_end(t, 0, Exit::KILLED, 0, 0);
+        return 0;
+    }
+    case SYS_WATCH: {
+        Task *t = find_task(pid);
+        if (!t || t->state == ZOMBIE) return E_DEAD;
+        if (t == current) return E_INVALID;
+        t->watchers |= 1ull << (current - tasks);
         return 0;
     }
     case SYS_WAIT:
@@ -284,7 +292,7 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
         return E_INVALID;
     case SYS_INFO: {
         SystemInfo info = system_info;
-        info.uptime_ms = ticks * 1000 / TICK_HZ;
+        info.uptime_ms = clock_ms();
         info.memory_total = pmm_total_pages() * PAGE;
         info.memory_free = pmm_free_pages() * PAGE;
         info.pid = current->pid;
@@ -298,9 +306,10 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
             info.pid = t.pid;
             info.parent = t.parent;
             memcpy(info.name, t.name, sizeof info.name);
+            memcpy(info.first, t.first, sizeof info.first);
             info.state = t.state == READY ? 'r' : t.state == ZOMBIE ? 'z' : t.state == SUSPENDED ? 's' : 'w';
             info.memory = t.pages * PAGE;
-            info.cpu_ms = t.cpu_ticks * 1000 / TICK_HZ;
+            info.cpu_ms = t.cpu_ms;
             if (!copy_out(a + n++ * sizeof info, &info, sizeof info)) return E_INVALID;
         }
         return static_cast<int64_t>(n);

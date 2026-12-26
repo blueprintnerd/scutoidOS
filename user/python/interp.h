@@ -16,6 +16,7 @@ struct Session {
     Val builtins;               // DICT
     Val modules;                // DICT: name -> MODULE
     Val argv;                   // LIST
+    Val folder;                 // STR: the app's, such as "paint/", or ""
     Val error;                  // the current exception, if any
     Vec<TraceEntry> trace;
     uint64_t random;

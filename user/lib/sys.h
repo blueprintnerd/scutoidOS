@@ -46,3 +46,10 @@ struct Service {
     int64_t call(Message *m);
     void send(Message *m);
 };
+
+// ---- shared by the files in user/lib ----
+void gfx_restore();                 // open our windows again, after the console was restarted
+int gfx_window(int server_id);      // the console's number for one of our windows -> gfx_open()'s
+int gfx_server_window();            // the console's number for the one we're drawing in, or 0
+int terminal_key();                 // read_key(), even if we have a window
+bool run_in_background(const char *line);   // in the same terminal, which stays ours

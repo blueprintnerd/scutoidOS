@@ -70,6 +70,11 @@ def parse_number(text):
     else:
         print("Invalid Number")
     #TODO: Go char by char and convert each number
+    len(text)
+    numbuffer = 0 
+    while numbuffer < len:
+        for char in text:
+        #TODO: find out how to get / check each number indivisually 
 
         
         return float(text) if "." in text else int(text)

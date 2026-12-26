@@ -242,6 +242,11 @@ static inline bool is_char(const Val &v) { return v.t == STR && v.str()->is_char
 bool fit(Type type, Val &v, const char *what);
 Val intern(const char *s, int64_t n);
 Val intern(const char *s);
+Val join(const Val &a, const Val &b);       // "a.b", interned
+inline const char *find_char(const char *s, char c) {
+    for (; *s; s++) if (*s == c) return s;
+    return nullptr;
+}
 
 struct Text {                   // builds strings
     Vec<char> b;

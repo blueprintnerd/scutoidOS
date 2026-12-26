@@ -1,0 +1,7 @@
+{
+    "name": "Directory",
+    "description": "A window that opens other apps",
+    "language": "python",
+    "color": "#3B6EA5",
+    "launcher": false
+}

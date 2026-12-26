@@ -1,5 +1,5 @@
 *.sh text eol=lf
 *.S text eol=lf
 user/tests/** text eol=lf
-user/scripts/*.py text eol=lf
-2readme.md
+user/apps/** text=auto eol=lf
+user/lib/*.py text eol=lf

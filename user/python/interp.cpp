@@ -1,7 +1,7 @@
 #include "interp.h"
 #include "py.h"
 #include "scone.h"
-#include "script.h"
+#include "embedded.h"
 
 uintptr_t py_stack_limit;
 
@@ -16,6 +16,35 @@ namespace {
 struct Alloc { Alloc *prev, *next; };       // in front of every allocation
 Alloc all = {&all, &all};
 constexpr int MAX_DEPTH = 1000;
+
+// The file for a module: the app's own first, then the ones in user/lib/. A folder
+// of files is a module too, and doesn't need any code of its own.
+const Embedded *find_module(const Val &name, bool *folder = nullptr) {
+    Text path;
+    path.add(S->folder);
+    int64_t start = path.b.n;
+    for (const char *c = name.str()->s; *c; c++) path.add(*c == '.' ? '/' : *c);
+    auto with = [&](const char *end) {
+        Text t;
+        t.add(path.b.d, path.b.n);
+        t.add(end);
+        t.add('\0');
+        return find_embedded(t.b.d);
+    };
+    if (const Embedded *e = with(".py")) return e;
+    if (const Embedded *e = with("/__init__.py")) return e;
+    path.add('\0');
+    if (start && embedded_folder(path.b.d)) {
+        if (folder) *folder = true;
+        return nullptr;
+    }
+    Text shared;
+    shared.add(name);
+    shared.add(".py");
+    shared.add('\0');
+    return find_embedded(shared.b.d);
+}
+bool module_exists(const Val &name) { bool folder = false; return find_module(name, &folder) || folder; }
 
 }
 
@@ -1317,7 +1346,10 @@ Flow run_statement(Node *n, Frame &f) {
     case N_IMPORT:
         for (Node *a : n->list) {
             Val m = import_module(a->val);
-            if (!m || !store(f, a->a->val, m)) return FAILED;
+            // `import a.b` gives you `a`, with b inside it. `import a.b as c` gives you b.
+            const char *name = a->val.str()->s, *dot = find_char(name, '.');
+            if (m && dot && a->a == a) m = import_module(intern(name, dot - name));
+            if (!m || !store(f, a->a == a && dot ? intern(name, dot - name) : a->a->val, m)) return FAILED;
         }
         return NEXT;
     case N_FROM: {
@@ -1330,6 +1362,10 @@ Flow run_statement(Node *n, Frame &f) {
         }
         for (Node *a : n->list) {
             Val v = get_attr(m, a->val, true);
+            if (!v && module_exists(join(n->val, a->val))) {      // a file in that folder
+                v = import_module(join(n->val, a->val));
+                if (!v) return FAILED;
+            }
             if (!v) {
                 fail("ImportError", "cannot import name '%s' from '%s'", a->val.str()->s, n->val.str()->s);
                 return FAILED;
@@ -1485,12 +1521,15 @@ void add_exceptions() {
     }
 }
 
-void start_session(int argc, char **argv) {
+void start_session(const char *name, int argc, char **argv) {
     S->interned = make<Dict>(DICT);
     S->builtins = make<Dict>(DICT);
     S->modules = make<Dict>(DICT);
     S->argv = make<List>(LIST);
     for (int i = 0; i < argc; i++) S->argv.list()->v.push(new_str(argv[i]));
+    int64_t folder = 0;
+    for (int64_t i = 0; name[i]; i++) if (name[i] == '/') { folder = i + 1; break; }
+    S->folder = new_str(name, folder);
     S->random = __builtin_ia32_rdtsc() | 1;
     S->s_init = intern("__init__"); S->s_str = intern("__str__"); S->s_repr = intern("__repr__");
     S->s_eq = intern("__eq__"); S->s_lt = intern("__lt__"); S->s_len = intern("__len__");
@@ -1538,7 +1577,7 @@ struct Job { const char *name, *src; size_t len; int argc; char **argv; };
 
 // Kept apart from run_session because of the setjmp there.
 [[gnu::noinline]] void run_job(const Job &job) {
-    start_session(job.argc, job.argv);
+    start_session(job.name, job.argc, job.argv);
     if (!job.src) { repl(); return; }
     Val m = new_module(job.name);
     m.as<Module>()->attrs.dict()->set(S->s_name.str(), S->s_main);
@@ -1569,20 +1608,32 @@ struct Job { const char *name, *src; size_t len; int argc; char **argv; };
 Val import_module(const Val &name) {
     Dict *mods = S->modules.dict();
     if (Val *m = mods->find(name.str())) return *m;
-    Val m = import_native(name.str()->s);
-    if (m) { mods->set(name.str(), m); return m; }
-    if (S->error) return Val();
-    const Script *s = find_script(name.str()->s);
-    if (!s) return fail("ModuleNotFoundError", "no module named '%s'", name.str()->s);
-    m = new_module(s->name);
-    m.as<Module>()->attrs.dict()->set(S->s_name.str(), new_str(s->name));
-    mods->set(name.str(), m);
-    if (!run_source(m, s->start, s->end - s->start, false)) {
-        uint64_t h;
-        // Don't leave a half-loaded module behind.
-        if (hash_of(name, &h)) mods->remove(name, h);
-        return Val();
+    if (too_deep()) return Val();
+    // For a.b.c, first a.b, which it then becomes a part of.
+    const char *s = name.str()->s, *last = nullptr;
+    for (const char *c = s; *c; c++) if (*c == '.') last = c;
+    Val parent;
+    if (last) {
+        parent = import_module(intern(s, last - s));
+        if (!parent) return parent;
     }
+    Val m = last ? Val() : import_native(s);
+    if (S->error) return Val();
+    if (!m) {
+        bool folder = false;
+        const Embedded *e = find_module(name, &folder);
+        if (!e && !folder) return fail("ModuleNotFoundError", "no module named '%s'", s);
+        m = new_module(e ? e->name : s);
+        m.as<Module>()->attrs.dict()->set(S->s_name.str(), name);
+        mods->set(name.str(), m);
+        if (e && !run_source(m, e->start, e->end - e->start, false)) {
+            uint64_t h;
+            // Don't leave a half-loaded module behind.
+            if (hash_of(name, &h)) mods->remove(name, h);
+            return Val();
+        }
+    } else mods->set(name.str(), m);
+    if (last) set_attr_in(parent.as<Module>()->attrs, last + 1, m);
     return m;
 }
 

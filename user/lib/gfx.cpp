@@ -2,95 +2,267 @@
 #include "scone.h"
 #include "sys.h"
 
+// Each program draws in memory of its own. gfx_flush() copies what changed to memory
+// shared with the console server, so that never holds a half-finished picture.
+
 namespace {
 
+struct Picture {
+    int server_id;              // 0: unused
+    int w, h;
+    uint32_t *pixels;           // what we draw in
+    uint32_t *shared;           // what the console sees
+    WindowSpec spec;
+};
+constexpr int MAX_PICTURES = 16;
+Picture pictures[MAX_PICTURES];
+Picture *now;                   // the one we're drawing in
+
 Service console = {"console"};
-uint32_t *back;            
+uint32_t *back;                 // its pixels
 int width, height;
 int clip_x0, clip_y0, clip_x1, clip_y1;
-bool cursor_shown;
+int new_x0, new_y0, new_x1, new_y1;     // what's been drawn in since the last flush
 
 int imax(int a, int b) { return a > b ? a : b; }
 int imin(int a, int b) { return a < b ? a : b; }
 
 Font font = FONT_SANS;
 
+void touched(int x0, int y0, int x1, int y1) {
+    if (x0 >= x1 || y0 >= y1) return;
+    new_x0 = imin(new_x0, x0); new_y0 = imin(new_y0, y0);
+    new_x1 = imax(new_x1, x1); new_y1 = imax(new_y1, y1);
+}
+// n pixels in a row, two at a time.
+void fill(uint32_t *to, int n, uint32_t color) {
+    if (n & 1) to[--n] = color;
+    uint64_t pair = uint64_t{color} << 32 | color, pairs = static_cast<uint64_t>(n) / 2;
+    __asm__ volatile ("rep stosq" : "+D"(to), "+c"(pairs) : "a"(pair) : "memory");
+}
+void nothing_new() { new_x0 = new_y0 = 1 << 30; new_x1 = new_y1 = 0; }
+
 void dot(int x, int y, uint32_t c) {
     if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1) back[y * width + x] = c;
 }
 
-Message ask(int type, int64_t a = 0) {
+void draw_in(uint32_t *pixels, int w, int h) {
+    back = pixels;
+    width = pixels ? w : 0;
+    height = pixels ? h : 0;
+    gfx_clip(0, 0, width, height);
+    new_x0 = new_y0 = 0;            // all of it, as we don't know what was flushed
+    new_x1 = width; new_y1 = height;
+}
+
+void select(Picture *p) {
+    now = p;
+    if (p) draw_in(p->pixels, p->w, p->h);
+    else draw_in(nullptr, 0, 0);
+}
+
+bool map(Picture *p, int64_t id) {
+    int64_t address = syscall(SYS_SHM_MAP, static_cast<uint64_t>(id));
+    p->shared = address < 0 ? nullptr : reinterpret_cast<uint32_t *>(address);
+    return p->shared;
+}
+
+int64_t send_spec(int type, int id, const WindowSpec &spec, int64_t *memory) {
     Message m;
     m.type = type;
-    m.a[0] = a;
+    m.a[0] = id;
+    m.size = sizeof spec;
+    memcpy(m.data, &spec, sizeof spec);
+    console.call(&m);
+    *memory = m.a[1];
+    return m.a[0];
+}
+
+void send_close(int id) {
+    Message m;
+    m.type = MSG_WINDOW_CLOSE;
+    m.a[0] = id;
     m.size = 0;
     console.call(&m);
-    return m;
 }
 
-void find_size() {
-    if (width) return;
-    SystemInfo i = sys_info();
-    width = static_cast<int>(i.fb_width);
-    height = static_cast<int>(i.fb_height);
-}
-
-void forget() {
-    if (back) syscall(SYS_SHM_UNMAP, as_arg(back));
-    back = nullptr;
-}
-
-}
-
-bool gfx_active() { return back != nullptr; }
-int gfx_width() { find_size(); return width; }
-int gfx_height() { find_size(); return height; }
-
-bool gfx_begin() {
-    if (back) return true;
-    find_size();
-    Message m = ask(MSG_GFX_BEGIN);
-    if (m.a[0] <= 0) return false;
-    int64_t address = syscall(SYS_SHM_MAP, static_cast<uint64_t>(m.a[0]));
-    if (address < 0) return false;
-    back = reinterpret_cast<uint32_t *>(address);
-    cursor_shown = false;
-    gfx_clip(0, 0, width, height);
+// Make the console's side of a window. `id` is the number it had before, if any.
+bool connect(Picture *p, int id) {
+    int64_t memory, r = send_spec(MSG_WINDOW_OPEN, id, p->spec, &memory);
+    if (r <= 0) return false;
+    if (!map(p, memory)) { send_close(static_cast<int>(r)); return false; }
+    p->server_id = static_cast<int>(r);
     return true;
 }
 
+void drop(Picture *p) {
+    if (p->shared) syscall(SYS_SHM_UNMAP, as_arg(p->shared));
+    kfree(p->pixels);
+    *p = {};
+}
+
+WindowSpec make_spec(const char *title, int w, int h, const WindowStyle &s) {
+    WindowSpec spec = {};
+    bool whole = s.fullscreen || s.desktop;
+    spec.x = s.x;
+    spec.y = s.y;
+    spec.w = whole ? screen_width() : w;
+    spec.h = whole ? screen_height() : h;
+    spec.flags = (s.fullscreen ? uint32_t{WINDOW_FULLSCREEN} : 0) | (s.desktop ? uint32_t{WINDOW_DESKTOP} : 0)
+               | (s.cursor ? uint32_t{WINDOW_CURSOR} : 0);
+    spec.title_color = s.title;
+    spec.title_text = s.title_text;
+    spec.shadow = s.shadow;
+    spec.title_height = s.title_height;
+    spec.radius = s.radius;
+    spec.dock = s.dock;
+    ksnprintf(spec.title, sizeof spec.title, "%s", title);
+    return spec;
+}
+
+uint32_t *new_pixels(int w, int h) {
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return nullptr;
+    size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+    auto *p = static_cast<uint32_t *>(kmalloc(bytes));
+    if (p) memset(p, 0, bytes);
+    return p;
+}
+
+bool send_flush(Picture *p, int x0, int y0, int x1, int y1) {
+    for (int y = y0; y < y1; y++)
+        memcpy(p->shared + y * p->w + x0, p->pixels + y * p->w + x0, static_cast<size_t>(x1 - x0) * 4);
+    Message m;
+    m.type = MSG_WINDOW_FLUSH;
+    m.size = 0;
+    m.a[0] = p->server_id;
+    m.a[1] = x0; m.a[2] = y0; m.a[3] = x1 - x0; m.a[4] = y1 - y0;
+    console.call(&m);
+    return m.a[0] == 0;
+}
+
+// The console was restarted, and has forgotten this window.
+bool reconnect(Picture *p) {
+    if (p->shared) syscall(SYS_SHM_UNMAP, as_arg(p->shared));
+    p->shared = nullptr;
+    send_close(p->server_id);           // if it does still know it
+    return connect(p, p->server_id) && send_flush(p, 0, 0, p->w, p->h);
+}
+
+void screen_size(int *w, int *h) {
+    static int sw, sh;
+    if (!sw) {
+        SystemInfo i = sys_info();
+        if (i.fb_address) { sw = static_cast<int>(i.fb_width); sh = static_cast<int>(i.fb_height); }
+    }
+    *w = sw;
+    *h = sh;
+}
+
+}
+
+int screen_width() { int w, h; screen_size(&w, &h); return w; }
+int screen_height() { int w, h; screen_size(&w, &h); return h; }
+int gfx_width() { return back ? width : screen_width(); }
+int gfx_height() { return back ? height : screen_height(); }
+bool gfx_active() { return now; }
+
+int gfx_open(const char *title, int w, int h, const WindowStyle &style) {
+    for (int i = 0; i < MAX_PICTURES; i++) {
+        Picture *p = &pictures[i];
+        if (p->pixels) continue;
+        p->spec = make_spec(title, w, h, style);
+        p->w = p->spec.w;
+        p->h = p->spec.h;
+        p->pixels = new_pixels(p->w, p->h);
+        if (!p->pixels || !connect(p, 0)) { drop(p); return 0; }
+        select(p);
+        return i + 1;
+    }
+    return 0;
+}
+
+bool gfx_change(const char *title, int w, int h, const WindowStyle &style) {
+    if (!now) return false;
+    WindowSpec spec = make_spec(title, w, h, style);
+    spec.flags = (spec.flags & ~uint32_t{WINDOW_DESKTOP}) | (now->spec.flags & WINDOW_DESKTOP);
+    if (!memcmp(&spec, &now->spec, sizeof spec)) return true;
+    uint32_t *pixels = nullptr;
+    if (spec.w != now->w || spec.h != now->h) {
+        if (!(pixels = new_pixels(spec.w, spec.h))) return false;
+        for (int y = 0; y < imin(spec.h, now->h); y++)
+            memcpy(pixels + y * spec.w, now->pixels + y * now->w, static_cast<size_t>(imin(spec.w, now->w)) * 4);
+    }
+    int64_t memory, r = send_spec(MSG_WINDOW_CHANGE, now->server_id, spec, &memory);
+    if (r == E_DENIED) {                    // it was restarted: the new window will be the right size
+        r = 0;
+        memory = 0;
+        if (pixels && now->shared) { syscall(SYS_SHM_UNMAP, as_arg(now->shared)); now->shared = nullptr; }
+    }
+    if (r < 0) { kfree(pixels); return false; }
+    now->spec = spec;
+    if (!pixels) return true;
+    kfree(now->pixels);
+    now->pixels = pixels;
+    now->w = spec.w;
+    now->h = spec.h;
+    if (memory) {
+        syscall(SYS_SHM_UNMAP, as_arg(now->shared));
+        map(now, memory);
+    }
+    select(now);
+    return true;
+}
+
+void gfx_select(int window) {
+    if (window < 1 || window > MAX_PICTURES || !pictures[window - 1].pixels) return;
+    if (now != &pictures[window - 1]) select(&pictures[window - 1]);
+}
+
+bool gfx_begin() {
+    if (now) return true;
+    WindowStyle style;
+    style.fullscreen = true;
+    style.cursor = false;
+    return gfx_open("Fullscreen", 0, 0, style);
+}
+
 void gfx_end() {
-    if (!back) return;
-    forget();
-    ask(MSG_GFX_END);
+    if (!now) return;
+    send_close(now->server_id);
+    drop(now);
+    Picture *other = nullptr;
+    for (Picture &p : pictures) if (p.pixels) other = &p;
+    select(other);
 }
 
 void gfx_flush() {
-    // Refused if the console was restarted, or another program took the screen.
-    // The next gfx_begin() starts again.
-    if (back && ask(MSG_GFX_FLUSH).a[0] < 0) forget();
+    if (!now) return;
+    int x0 = new_x0, y0 = new_y0, x1 = new_x1, y1 = new_y1;
+    nothing_new();
+    if (now->shared && (x0 >= x1 || y0 >= y1 || send_flush(now, x0, y0, x1, y1))) return;
+    reconnect(now);
+}
+
+void gfx_restore() {
+    for (Picture &p : pictures) if (p.pixels) reconnect(&p);
+}
+
+int gfx_window(int server_id) {
+    for (int i = 0; i < MAX_PICTURES; i++) if (pictures[i].pixels && pictures[i].server_id == server_id) return i + 1;
+    return 0;
+}
+int gfx_server_window() { return now ? now->server_id : 0; }
+
+void gfx_target(uint32_t *pixels, int w, int h) {
+    if (pixels) draw_in(pixels, w, h);
+    else select(now);
 }
 
 void gfx_cursor(bool visible) {
-    cursor_shown = visible;
-    ask(MSG_GFX_CURSOR, visible);
-}
-
-void gfx_resume() {
-    if (!back) return;
-    // The console ended our turn when the other program started, but the memory
-    // we were drawing in is still ours. Start a new turn with the same picture.
-    uint32_t *old = back;
-    bool cursor = cursor_shown;
-    int x0 = clip_x0, y0 = clip_y0, x1 = clip_x1, y1 = clip_y1;
-    back = nullptr;
-    if (gfx_begin()) {
-        memcpy(back, old, static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
-        gfx_clip(x0, y0, x1 - x0, y1 - y0);
-        gfx_flush();
-        if (cursor) gfx_cursor(true);
-    }
-    syscall(SYS_SHM_UNMAP, as_arg(old));
+    if (!now || visible == !!(now->spec.flags & WINDOW_CURSOR)) return;
+    now->spec.flags ^= WINDOW_CURSOR;
+    int64_t memory;
+    send_spec(MSG_WINDOW_CHANGE, now->server_id, now->spec, &memory);
 }
 
 void gfx_clip(int x, int y, int w, int h) {
@@ -110,6 +282,7 @@ void gfx_rect(int rect_x, int rect_y, int rect_w, int rect_h, int radius, uint32
     int end_x   = imin(rect_x + rect_w, clip_x1);
     int start_y = imax(rect_y, clip_y0);
     int end_y   = imin(rect_y + rect_h, clip_y1);
+    touched(start_x, start_y, end_x, end_y);
     int inner_left   = rect_x + radius;
     int inner_right  = rect_x + rect_w - radius - 1;
     int inner_top    = rect_y + radius;
@@ -118,7 +291,7 @@ void gfx_rect(int rect_x, int rect_y, int rect_w, int rect_h, int radius, uint32
     for (int py = start_y; py < end_y; py++) {
         uint32_t *row = back + py * width;
         if (py >= inner_top && py <= inner_bottom) {        // no corners in this row
-            for (int px = start_x; px < end_x; px++) row[px] = color;
+            if (start_x < end_x) fill(row + start_x, end_x - start_x, color);
             continue;
         }
         for (int px = start_x; px < end_x; px++) {
@@ -142,7 +315,7 @@ void gfx_rect(int rect_x, int rect_y, int rect_w, int rect_h, int radius, uint32
 }
 
 uint32_t gfx_get(int x, int y) {
-    if (x < 0 || y < 0 || x >= width || y >= height) return 0;
+    if (!back || x < 0 || y < 0 || x >= width || y >= height) return 0;
     return back[y * width + x];
 }
 
@@ -150,6 +323,7 @@ void gfx_line(int x0, int y0, int x1, int y1, uint32_t c) {
     int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
     int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
+    touched(imax(imin(x0, x1), clip_x0), imax(imin(y0, y1), clip_y0), imin(imax(x0, x1) + 1, clip_x1), imin(imax(y0, y1) + 1, clip_y1));
     for (;;) {
         dot(x0, y0, c);
         if (x0 == x1 && y0 == y1) break;
@@ -203,6 +377,7 @@ void gfx_text(int x, int y, const char *s, size_t n, uint32_t c, int size) {
         int gx = x + g->x, gy = y + 13 * size + g->y;
         int x0 = imax(gx, clip_x0), x1 = imin(gx + g->width, clip_x1);
         int y0 = imax(gy, clip_y0), y1 = imin(gy + g->height, clip_y1);
+        touched(x0, y0, x1, y1);
         for (int py = y0; py < y1; py++) {
             const uint8_t *alpha = g->alpha + (py - gy) * g->width - gx;
             uint32_t *line = back + py * width;

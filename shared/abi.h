@@ -16,7 +16,7 @@ enum Syscall : uint64_t {
     SYS_PENDING,        // (mask) -> which of those notifications had arrived; clears them
     SYS_SPAWN,          // (name, args, args_length) -> pid, not running yet
     SYS_START,          // (pid)                        children only
-    SYS_KILL,           // (pid)                        children only, except for init
+    SYS_KILL,           // (pid)                        children only, without GRANT_KILL
     SYS_WAIT,           // (Exit *) -> pid of a child that has ended, or 0
     SYS_GRANT,          // (pid, Grant, a, b)           init only
     SYS_MAP_PHYS,       // (address, length, MapKind) -> pointer    needs GRANT_MEMORY
@@ -27,6 +27,7 @@ enum Syscall : uint64_t {
     SYS_INFO,           // (SystemInfo *)
     SYS_TASKS,          // (TaskInfo *, max) -> how many
     SYS_PHYSICAL,       // (pointer) -> where shared memory really is     needs GRANT_DMA
+    SYS_WATCH,          // (pid)                        get N_ENDED when it ends; E_DEAD if it has
 };
 
 enum : int64_t { ANYONE = -1, FOREVER = -1 };
@@ -58,7 +59,7 @@ enum Error : int64_t {
 enum Notification : uint32_t {
     N_CHILD = 1 << 0,           // a child ended: call SYS_WAIT
     N_INTERRUPT = 1 << 1,       // Ctrl+C
-    N_KILL = 1 << 2,            // Ctrl+backslash: the shell kills what it's running
+    N_ENDED = 1 << 2,           // something we watch ended: SYS_WATCH says E_DEAD for it now
     N_IRQ = 1 << 16,            // N_IRQ << n for interrupt line n
 };
 
@@ -69,6 +70,7 @@ enum Grant : uint64_t {
     // Learn physical addresses, to give to hardware that uses memory by itself.
     // Such hardware can reach all of memory, so its driver has to be trusted.
     GRANT_DMA,
+    GRANT_KILL,         // end any process but init
 };
 
 enum MapKind : uint64_t {
@@ -107,10 +109,37 @@ struct SystemInfo {
 struct TaskInfo {
     int32_t pid, parent;
     char name[16];
+    char first[16];             // its first argument: for python, which app it's running
     char state;                 // 'r'unning, 'w'aiting, 's'uspended, 'z'ombie
     uint64_t memory;            // bytes
     uint64_t cpu_ms;
 };
+
+// ---- windows ----
+
+enum WindowFlag : uint32_t {
+    WINDOW_FULLSCREEN = 1,      // covers everything, with no title bar
+    WINDOW_DESKTOP = 2,         // the same, but behind every other window
+    WINDOW_CURSOR = 4,          // show the mouse pointer (always shown over windows with a title bar)
+};
+enum WindowState : int64_t { WINDOW_FOCUSED = 1, WINDOW_MINIMIZED = 2 };
+enum WindowAction : int64_t { WINDOW_FOCUS, WINDOW_MINIMIZE, WINDOW_CLOSE };
+enum StartKind : int64_t {
+    START_FOREGROUND,           // in our terminal; Ctrl+C and typing go to it until it ends
+    START_BACKGROUND,           // in our terminal, but typing still goes to us
+    START_TERMINAL,             // in a new terminal, which appears once there's text in it
+    START_SHELL,                // the same, and the terminal closes when it ends
+};
+
+struct WindowSpec {
+    int32_t x, y, w, h;         // of the part inside the frame. x and y both negative: anywhere
+    uint32_t flags;
+    uint32_t title_color, title_text, shadow;
+    int32_t title_height, radius;
+    int32_t dock;               // WINDOW_DESKTOP: this much at the bottom stays in front of the others
+    char title[64];
+};
+static_assert(sizeof(WindowSpec) <= sizeof Message::data);
 
 // Where things go in every program's address space.
 constexpr uint64_t USER_ARGS = 0x0000700000000000, ARGS_MAX = 4096;
@@ -132,18 +161,21 @@ enum MessageType : int32_t {
 
     // to console, from programs
     MSG_WRITE,          // data: text
-    MSG_READ_EVENT,     // a[0]: timeout in ms -> a[0]: EventType, a[1..]: see Event
+    MSG_READ_EVENT,     // a[0]: timeout in ms, a[1]: only from the terminal? -> a[0]: Event::Type, a[1..3], a[4]: window
     MSG_CLEAR_EVENTS,
-    MSG_FOREGROUND,     // a[0]: pid that Ctrl+C goes to, or 0
-    MSG_GFX_BEGIN,      // -> a[0]: shared memory id, or an Error; a[1], a[2]: size
-    MSG_GFX_FLUSH,      // -> a[0]: 0 or an Error
-    MSG_GFX_CURSOR,     // a[0]: show the mouse pointer?
-    MSG_GFX_END,
-    MSG_MOUSE_WHERE,    // -> a[0], a[1]: position; a[2], a[3]: screen size
+    MSG_STARTING,       // a[0]: a child about to run, a[1]: StartKind; data: title for a new terminal
+    MSG_WINDOW_OPEN,    // a[0]: id we'd like, or 0; data: WindowSpec -> a[0]: id or an Error, a[1]: shared memory id
+    MSG_WINDOW_CHANGE,  // a[0]: id; data: WindowSpec -> a[0]: 0 or an Error, a[1]: new shared memory id if the size changed
+    MSG_WINDOW_FLUSH,   // a[0]: id, a[1..4]: x, y, w, h of what's new -> a[0]: 0 or an Error
+    MSG_WINDOW_CLOSE,   // a[0]: id
+    MSG_WINDOW_NEXT,    // a[0]: id, or 0 to begin -> the next window's, or 0; a[1]: WindowState, a[2]: colour; data: title
+    MSG_WINDOW_DO,      // a[0]: id, a[1]: WindowAction. Works on anyone's window
+    MSG_MOUSE_WHERE,    // a[0]: window, or 0 for the screen -> a[0], a[1]: position in it
 
     // to console, from drivers
     MSG_KEY,            // a[0]: key
     MSG_MOUSE,          // a[0], a[1]: movement; a[2]: buttons
+    MSG_SWITCH_WINDOW,  // Ctrl+Tab or Alt+Tab
     MSG_SERIAL_READY,   // the serial driver wants text. Answered, when there is some, with:
     MSG_SERIAL_TEXT,    // data: text
 

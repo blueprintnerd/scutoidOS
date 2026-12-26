@@ -4,10 +4,10 @@ import fb
 COLORS = [0xFFFFFF, 0xE05561, 0x8CC265, 0x4AA5F0, 0xE5C07B, 0xC162DE, 0x11131A]
 BAR = 40
 
+fb.window("Draw", 800, 560)
 color = COLORS[0]
 size = 3
 fb.clear(COLORS[-1])
-fb.cursor(True)
 
 
 def draw_bar():
@@ -25,6 +25,8 @@ while True:
     event = fb.event(1)
     if not event:
         continue
+    if event[0] == "close":
+        break
     if event[0] == "key":
         key = event[1]
         if key == "esc":

@@ -1,6 +1,5 @@
 #include "interp.h"
 #include "scone.h"
-#include "script.h"
 
 // The built-in functions and the methods of built-in types.
 // To add a function: write it, then add a line to `functions` near the bottom.

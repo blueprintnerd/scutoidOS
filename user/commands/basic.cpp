@@ -14,6 +14,7 @@ COMMAND(help, "list the commands") {
     }
 }
 COMMAND(cls, "clear the screen") { console_clear(); }
+COMMAND(clear, "this can also clear the screen") { console_clear(); }
 
 COMMAND(echo, "print its arguments") {
     for (int i = 1; i < argc; i++) kprintf("%s%s", i > 1 ? " " : "", argv[i]);
@@ -31,7 +32,8 @@ COMMAND(ps, "list the running processes") {
     int64_t n = syscall(SYS_TASKS, as_arg(t), 64);
     print("  pid parent  name       memory     cpu  state\n");
     for (int64_t i = 0; i < n; i++)
-        kprintf("%5d %6d  %-8s %6lu K %4lu.%02lu  %s\n", t[i].pid, t[i].parent, t[i].name, t[i].memory / 1024,
+        kprintf("%5d %6d  %-8s %6lu K %4lu.%02lu  %s\n", t[i].pid, t[i].parent,
+                strcmp(t[i].name, "python") ? t[i].name : t[i].first, t[i].memory / 1024,
                 t[i].cpu_ms / 1000, t[i].cpu_ms / 10 % 100,
                 t[i].state == 'r' ? "running" : t[i].state == 'z' ? "ended" : t[i].state == 's' ? "not started" : "waiting");
 }
@@ -45,7 +47,7 @@ static bool ask_init(int type, const char *name = "") {
     return sys_call(INIT_PID, &m) == 0 && m.a[0];
 }
 
-//NOTES: this works with conosle, ps2, serial, and shell
+// NOTES: this works with console, ps2, serial, and shell
 COMMAND(restart, "stop a service and start it again.") {
     if (argc < 2) { print("usage: restart NAME\n"); return; }
     if (!ask_init(MSG_RESTART, argv[1])) { kprintf("restart: no server called '%s'\n", argv[1]); return; }

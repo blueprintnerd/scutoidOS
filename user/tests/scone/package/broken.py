@@ -1,0 +1,2 @@
+print("half")
+foo = missing

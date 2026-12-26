@@ -23,11 +23,11 @@ SECTIONS
         KEEP(*(.commands))
         commands_end = .;
 
-        /* Python files from scripts/: see GNUmakefile */
+        /* Files from an app's folder: see ../tools/apps.cpp */
         . = ALIGN(8);
-        scripts_start = .;
-        KEEP(*(.scripts))
-        scripts_end = .;
+        embedded_start = .;
+        KEEP(*(.embedded))
+        embedded_end = .;
     } :rodata
 
     . = ALIGN(0x1000);

@@ -18,19 +18,15 @@ COLORS = {
     "yellow": 0xE5C07B, "orange": 0xD18F52, "purple": 0xC162DE, "cyan": 0x42B3C2, "gray": 0x808080,
 }
 
-DESKTOP = 0x1B2B3A
 WINDOW = 0x1E2430
 TITLE = 0x000000
-TITLE_IDLE = 0x7A8796
 TEXT = 0x20242C
 FAINT = 0x8A93A0
 BORDER = 0x9AA5B4
 BUTTON = 0xFFFFFF
 BUTTON_DOWN = 0xC5D3E6
 FOCUS = 0x3B6EA5
-TITLE_HEIGHT = 26
 RADIUS = 6            
-WINDOW_RADIUS = 8
 
 
 def color(c):
@@ -108,14 +104,8 @@ class QKeyEvent:
     def text(self): return self._key if len(self._key) == 1 else ""
 
 
-def draw_body(x, y, w, h, c):
-    "The inside of a window: round at the bottom, square where it meets the title bar."
-    fb.rect(x, y, w, h, c, WINDOW_RADIUS)
-    fb.rect(x, y, w, min(WINDOW_RADIUS, h), c)
-
-
 class QPainter:
-    "Draws inside one widget. Coordinates start at the widget's top left corner."
+    "Draws inside a widget starting at the widget's top left corner."
 
     def __init__(self, widget):
         self.ox, self.oy = widget.origin()
@@ -181,6 +171,11 @@ class QWidget:
         self._visible = parent is not None
         self._enabled = True
         self._background = None
+        # These are only used by the outermost widget, which is the window.
+        self._window = 0        # its number in fb
+        self._looks = None      # what fb was last told about it
+        self._dirty = True
+        self._focused = None    # which widget in it gets the keys
         if parent is not None:
             parent._children.append(self)
 
@@ -219,14 +214,22 @@ class QWidget:
         return max(w, self._min[0]), max(h, self._min[1])
 
     def origin(self):
-        "Where the top left corner is on the screen."
-        x, y = self._x, self._y
-        p = self._parent
-        while p is not None:
-            x += p._x
-            y += p._y
-            p = p._parent
+        "Where the top left corner is in the window."
+        x = 0
+        y = 0
+        w = self
+        while w._parent is not None:
+            x += w._x
+            y += w._y
+            w = w._parent
         return x, y
+
+    def _top(self):
+        "The outermost widget."
+        w = self
+        while w._parent is not None:
+            w = w._parent
+        return w
 
     def setLayout(self, layout):
         self._layout = layout
@@ -267,7 +270,7 @@ class QWidget:
         self._visible = True
         if self._parent is None:
             w, h = self.sizeHint()
-            w = max(w, fb.text_width(self._title) + 40)       # room for the title and the x
+            w = max(w, fb.text_width(self._title) + 70)       # room for the title and its buttons
             if self._w < w or self._h < h:
                 self.resize(max(w, self._w), max(h, self._h))
             QApplication.current._add_window(self)
@@ -283,12 +286,14 @@ class QWidget:
         self.closeEvent(None)
         self.hide()
 
-    def update(self):
-        if QApplication.current:
-            QApplication.current._dirty = True
+    def update(self): self._top()._dirty = True
 
-    def setFocus(self): QApplication.current._set_focus(self)
-    def hasFocus(self): return QApplication.current._focus is self
+    def setFocus(self):
+        self._focused = self            # so show() can find it, if it isn't in a window yet
+        self._top()._focused = self
+        self.update()
+
+    def hasFocus(self): return self._top()._focused is self
 
     # ---- override these ----
     def paintEvent(self, event): pass
@@ -300,7 +305,7 @@ class QWidget:
 
     # ---- used by QApplication ----
     def _paint(self, cx, cy, cw, ch):
-        # cx, cy, cw, ch: the part of the screen we may draw on
+        # cx, cy, cw, ch: the part of the window we may draw on
         x, y = self.origin()
         right = min(cx + cw, x + self._w)
         bottom = min(cy + ch, y + self._h)
@@ -312,10 +317,7 @@ class QWidget:
             return
         fb.clip(cx, cy, cw, ch)
         if self._background is not None:
-            if self._parent is None:
-                draw_body(x, y, self._w, self._h, self._background)
-            else:
-                fb.rect(x, y, self._w, self._h, self._background)
+            fb.rect(x, y, self._w, self._h, self._background)
         self.paintEvent(None)
         for c in self._children:
             if c._visible:
@@ -672,21 +674,18 @@ class QApplication:
 
     def __init__(self, args=None):
         QApplication.current = self
-        self._windows = []          # back to front
+        self._windows = []
         self._timers = []
-        self._focus = None
         self._grab = None           # the widget the mouse was pressed on
-        self._drag = None
         self._buttons = 0
-        self._dirty = True
         self._running = False
 
     def exec(self):
         self._running = True
-        fb.cursor(True)
         while self._running and self._windows:
-            if self._dirty:
-                self._paint()
+            for w in self._windows:
+                if w._dirty:
+                    self._paint(w)
             wait = 1.0
             now = time.time()
             for t in self._timers:
@@ -694,11 +693,11 @@ class QApplication:
             event = fb.event(max(0, wait))
             # Deal with everything that's waiting before painting again.
             while event:
-                if event[0] == "mouse":
-                    self._mouse(event[1], event[2], event[3])
-                else:
-                    self._key(event[1])
-                event = fb.event() if self._running else None
+                for w in self._windows:
+                    if w._window == fb.event_window():
+                        self._event(w, event)
+                        break
+                event = fb.event() if self._running and self._windows else None
             now = time.time()
             for t in list(self._timers):
                 if now >= t._next:
@@ -706,7 +705,8 @@ class QApplication:
                     if t._once:
                         t.stop()
                     t.timeout.emit()
-        fb.close()
+        for w in list(self._windows):
+            self._remove_window(w)
         return 0
 
     exec_ = exec
@@ -716,62 +716,60 @@ class QApplication:
 
     # ---- windows ----
     def _add_window(self, w):
-        if not [1 for other in self._windows if other is w]:
-            if w._x == 0 and w._y == 0:
-                step = 30 * len(self._windows)
-                w._x = (fb.width() - w._w) // 2 + step
-                w._y = (fb.height() - w._h) // 2 + step
-        self._raise(w)
+        if w._window:
+            return
+        w._looks = self._look(w)
+        w._window = fb.window(*w._looks)
+        self._windows.append(w)
+        options = w._focusables()
+        wanted = [o for o in options if o._focused is o]
+        w._focused = wanted[-1] if wanted else options[0] if options else w
 
     def _remove_window(self, w):
+        if not w._window:
+            return
+        fb.select(w._window)
+        fb.close()
+        w._window = 0
         self._windows = [other for other in self._windows if other is not w]
         self._grab = None
-        self._drag = None
-        if self._windows:
-            self._raise(self._windows[-1])
 
-    def _raise(self, w):
-        self._windows = [other for other in self._windows if other is not w] + [w]
-        options = w._focusables()
-        if not [1 for o in options if o is self._focus]:
-            self._focus = options[0] if options else w
-        self._dirty = True
+    def _look(self, w):
+        looks = (w._title, w._w, w._h, TITLE)
+        return looks + (w._x, w._y) if w._x or w._y else looks
 
-    def _set_focus(self, w):
-        self._focus = w
-        self._dirty = True
-
-    def _paint(self):
-        self._dirty = False
+    def _paint(self, w):
+        w._dirty = False
+        fb.select(w._window)
+        if self._look(w) != w._looks:
+            w._looks = self._look(w)
+            fb.change(*w._looks)
         fb.clip()
-        fb.clear(DESKTOP)
-        for w in self._windows:
-            active = w is self._windows[-1]
-            x, y = w._x, w._y - TITLE_HEIGHT
-            fb.clip()
-            fb.rect(x + 4, y + 4, w._w + 2, w._h + TITLE_HEIGHT + 2, 0x101820, WINDOW_RADIUS + 1)
-            fb.rect(x - 1, y - 1, w._w + 2, w._h + TITLE_HEIGHT + 2, TITLE if active else TITLE_IDLE, WINDOW_RADIUS + 1)
-            fb.clip(x, y, w._w - 26, TITLE_HEIGHT)
-            fb.font(fb.FONT_BOLD)
-            fb.text(x + 8, y + 5, w._title, 0xFFFFFF)
-            fb.font(fb.FONT_SANS)
-            fb.clip()
-            fb.text(x + w._w - 18, y + 5, "x", 0xFFFFFF)
-            draw_body(x, w._y, w._w, w._h, WINDOW)
-            w._paint(0, 0, fb.width(), fb.height())
+        fb.clear(WINDOW)
+        w._paint(0, 0, w._w, w._h)
         fb.clip()
         fb.flush()
 
     # ---- input ----
-    def _mouse(self, x, y, buttons):
+    def _event(self, w, event):
+        if event[0] == "mouse":
+            self._mouse(w, event[1], event[2], event[3])
+        elif event[0] == "key":
+            self._key(w, event[1])
+        elif event[0] == "close":
+            w.close()
+
+    def _mouse(self, w, x, y, buttons):
         pressed = buttons & ~self._buttons
         released = self._buttons & ~buttons
         self._buttons = buttons
         if pressed:
-            self._press(x, y, pressed, buttons)
-        if self._drag:
-            w, dx, dy = self._drag
-            w.move(x - dx, max(TITLE_HEIGHT, y - dy))
+            target, tx, ty = w._at(x, y)
+            if target._enabled:
+                if target.focusable:
+                    target.setFocus()
+                self._grab = target
+                target.mousePressEvent(QMouseEvent(tx, ty, pressed, buttons))
         g = self._grab
         if g is not None:
             gx, gy = g.origin()
@@ -781,37 +779,14 @@ class QApplication:
                 g.mouseReleaseEvent(QMouseEvent(x - gx, y - gy, released, buttons))
         if not buttons:
             self._grab = None
-            self._drag = None
 
-    def _press(self, x, y, button, buttons):
-        for w in reversed(self._windows):
-            if not (w._x <= x < w._x + w._w and w._y - TITLE_HEIGHT <= y < w._y + w._h):
-                continue
-            self._raise(w)
-            if y < w._y:
-                if x >= w._x + w._w - 26:
-                    w.close()
-                else:
-                    self._drag = (w, x - w._x, y - w._y)
-                return
-            target, tx, ty = w._at(x - w._x, y - w._y)
-            if target._enabled:
-                if target.focusable:
-                    self._set_focus(target)
-                self._grab = target
-                target.mousePressEvent(QMouseEvent(tx, ty, button, buttons))
-            return
-
-    def _key(self, key):
-        if not self._windows:
-            return
-        top = self._windows[-1]
+    def _key(self, w, key):
         if key == "esc":
-            top.close()
+            w.close()
         elif key == "tab":
-            options = top._focusables()
-            at = [i for i, o in enumerate(options) if o is self._focus]
+            options = w._focusables()
+            at = [i for i, o in enumerate(options) if o is w._focused]
             if options:
-                self._set_focus(options[(at[0] + 1) % len(options) if at else 0])
+                options[(at[0] + 1) % len(options) if at else 0].setFocus()
         else:
-            (self._focus or top).keyPressEvent(QKeyEvent(key))
+            (w._focused or w).keyPressEvent(QKeyEvent(key))

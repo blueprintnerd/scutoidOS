@@ -20,31 +20,32 @@ struct Task {
     bool calling;               // SENDING, and wants a reply straight after
     bool driver;                // has been granted hardware: runs ahead of ordinary processes
     int pid, parent;
-    char name[16];
+    char name[16], first[16];   // and its first argument
     AddressSpace space;
     uint64_t pages;             // memory in use
     uint64_t kernel_stack, saved_rsp;
     int64_t peer;
     int64_t result;             // of the system call it was waiting in
-    uint64_t deadline;          // in ticks; 0: none
+    uint64_t deadline;          // by clock_ms(); 0: none
     uint64_t send_order;        // so senders are served first come, first served
     uint32_t pending;           // notifications
     uint64_t next_shared;       // where in USER_SHARED the next mapping goes
-    uint64_t cpu_ticks;
+    uint64_t cpu_ms;
     Exit exit;
     struct { uint32_t first, last; } ports[4];
     int port_ranges;
     uint32_t irqs;
     uint64_t phys_base, phys_length;
     bool dma;                   // may learn physical addresses
+    bool may_kill;              // any process but init, not just its children
+    uint64_t watchers;          // bit n: tasks[n] wants to know when this one ends
     Message message;            // on its way out, or just arrived
     alignas(16) uint8_t fpu[512];
 };
 
-constexpr int MAX_TASKS = 64;
+constexpr int MAX_TASKS = 64;           // as many as there are bits in Task::watchers
 extern Task tasks[MAX_TASKS];
 extern Task *current;
-extern uint64_t ticks;
 
 Task *find_task(int64_t pid);
 // Makes a process from a boot module. Returns a pid or an Error.

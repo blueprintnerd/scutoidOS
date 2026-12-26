@@ -39,6 +39,38 @@ struct [[gnu::packed]] TablePointer { uint16_t limit; uint64_t base; };
 
 uint16_t irq_mask = 0xFFFF & ~(1 << 0 | 1 << 2);      // timer and the second controller are on
 
+// ---- the time ----
+//
+// Counting timer interrupts isn't enough: a virtual machine can be too busy to
+// deliver them all, and then time would run slow. The CPU counts its cycles by
+// itself. We only have to find out how fast, by timing it with the timer.
+
+uint64_t clock_start, cycles_per_ms;
+
+uint64_t cycles() {
+    uint32_t lo, hi;
+    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+    return uint64_t{hi} << 32 | lo;
+}
+
+void clock_init() {
+    constexpr uint32_t MS = 20, COUNT = 1193182 / 1000 * MS;
+    uint64_t best = 0;
+    // Being held up makes it look longer than it was, so the shortest is the best.
+    for (int attempt = 0; attempt < 3; attempt++) {
+        outb(0x61, static_cast<uint8_t>((inb(0x61) & ~2) | 1));     // timer 2, without the speaker
+        outb(0x43, 0xB0);                                           // count down once
+        outb(0x42, static_cast<uint8_t>(COUNT & 255));
+        outb(0x42, static_cast<uint8_t>(COUNT >> 8));
+        uint64_t start = cycles(), n = 0;
+        for (int i = 0; i < 10000000 && !(inb(0x61) & 32); i++) {}
+        n = cycles() - start;
+        if (!best || n < best) best = n;
+    }
+    cycles_per_ms = best / MS;
+    clock_start = cycles();
+}
+
 void apply_mask() {
     outb(0x21, static_cast<uint8_t>(irq_mask));
     outb(0xA1, static_cast<uint8_t>(irq_mask >> 8));
@@ -85,12 +117,15 @@ void cpu_init() {
         outb(i ? 0xA1 : 0xA0, setup[i][1]); io_wait();
     }
     apply_mask();
+    clock_init();
 
     uint32_t divisor = 1193182 / TICK_HZ;
     outb(0x43, 0x34);
     outb(0x40, static_cast<uint8_t>(divisor));
     outb(0x40, static_cast<uint8_t>(divisor >> 8));
 }
+
+uint64_t clock_ms() { return cycles_per_ms ? (cycles() - clock_start) / cycles_per_ms : 0; }
 
 void cpu_set_kernel_stack(uint64_t top) { tss.rsp[0] = top; }
 

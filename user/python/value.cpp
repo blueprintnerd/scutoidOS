@@ -110,6 +110,13 @@ Val intern(const char *s, int64_t n) {
     return v;
 }
 Val intern(const char *s) { return intern(s, static_cast<int64_t>(strlen(s))); }
+Val join(const Val &a, const Val &b) {
+    Text t;
+    t.add(a);
+    t.add('.');
+    t.add(b);
+    return intern(t.b.d, t.b.n);
+}
 
 int64_t Range::count() const {
     // Unsigned arithmetic, as the span of a range can exceed 63 bits.

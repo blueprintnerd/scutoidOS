@@ -1,5 +1,7 @@
 #include "shell.h"
 
+// concept: Immutable scone shell, never can be changed.
+
 namespace {
 
 constexpr int MAX_ARGS = 32;
@@ -50,8 +52,6 @@ void complete(char *buf, size_t cap) {
 
 }
 
-// Run one line. Each command is a new process: `shell -c line` for the ones in
-// user/commands, the program itself for user/programs, or python for scripts.
 static void run_line(const char *line) {
     char copy[LINE];
     char *argv[MAX_ARGS + 1];

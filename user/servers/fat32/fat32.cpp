@@ -9,7 +9,7 @@
 //
 // Things are written in an order that survives being switched off halfway: first
 // the data, then the FAT, then the entry that points at it. The worst that can
-// happen is some space being marked as used when it isn't.
+// happen is some space being marked as used when it isn't. 
 
 namespace {
 

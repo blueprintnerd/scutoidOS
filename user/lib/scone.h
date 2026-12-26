@@ -27,12 +27,18 @@ enum Key : int {
 };
 
 struct Event {
-    enum Type { NONE, KEY, MOUSE } type;
+    enum Type {
+        NONE, KEY, MOUSE,
+        CLOSE,              // the x was clicked: tidy up, then gfx_end()
+        WINDOWS,            // for a desktop: a window was opened, closed or renamed, or has the keyboard now
+    } type;
     int key;                // KEY
-    int x, y, buttons;      // MOUSE; buttons: 1 left, 2 right, 4 middle
+    int x, y, buttons;      // MOUSE, inside the window; buttons: 1 left, 2 right, 4 middle
+    int window;             // which of your windows it's for, or 0 for the terminal
 };
 
-// Wait up to timeout_ms for an event (0: just check).
+// Wait up to timeout_ms for an event (0: just check). A program with a window gets
+// what's typed and clicked in that. Without one, it gets what's typed in its terminal.
 Event next_event(uint64_t timeout_ms);
 // Wait for a key, ignoring the mouse.
 int read_key();
@@ -98,27 +104,94 @@ bool next_file(const char *folder, FileInfo *f);
 int64_t disk_space(uint64_t *total, uint64_t *available);
 const char *error_text(int64_t error);
 
+// ---- apps ----
+// Everything in user/apps/, from each one's app.json:
+//     for (const AppInfo &app : installed_apps) print(app.name);
+struct AppInfo {
+    const char *id;                 // its folder's name, which is also what you type to start it
+    const char *name, *description;
+    uint32_t color;
+    const char *python;             // where it starts, such as "paint/main.py", or "" if it's in C++
+    bool launcher;                  // should a launcher show it?
+    bool hidden;                    // "private": only other programs can open it
+};
+struct AppList {
+    const AppInfo *first;
+    int count;
+    const AppInfo *begin() const { return first; }
+    const AppInfo *end() const { return first + count; }
+};
+extern const AppList installed_apps;
+const AppInfo *find_app(const char *id);        // null if there isn't one
+// A file from this app's own folder that isn't code: app_file("levels/one.txt").
+// It's built into the program, so it can't change, and there's a '\0' after it.
+const char *app_file(const char *name, size_t *size = nullptr);
+
+// Every page in every app's help/ folder, for a help app to show. An app's pages are together:
+//     for (const HelpPage &page : help_pages) kprintf("%s: %s\n", page.app->name, page.title);
+struct HelpPage {
+    const AppInfo *app;             // the one it came with
+    const char *title;              // the first line of the file
+    const char *text;               // the rest, with a '\n' between lines
+};
+struct HelpList {
+    const HelpPage *first;
+    int count;
+    const HelpPage *begin() const { return first; }
+    const HelpPage *end() const { return first + count; }
+};
+extern const HelpList help_pages;
+
 // ---- other programs ----
 //REMINDER: the app hiding logic is put here
-// Run a program and wait for it to end. False if it couldn't start or crashed.
+// Starts anything you could type at the prompt, and carries on without waiting:
+// launch("paint"). If it prints something, that gets a window of its own.
+bool launch(const char *line);
+// Another prompt, in a window.
+bool open_terminal();
+
+// Run an app and wait for it to end. False if it couldn't start or crashed. argv[0] is its name again.
+// Your own window doesn't answer meanwhile, so buttons are better off with launch().
 bool run_program(const char *name, int argc, const char *const *argv);
 // The same for anything you could type at the prompt: run("paint"), run("echo hi").
-// With `pause`, waits for a key afterwards, so a window doesn't cover up the text.
+// With `pause`, waits for a key afterwards.
 bool run(const char *line, bool pause = false);
+// run_program() without the waiting.
+bool start_program(const char *name, int argc, const char *const *argv);
 // Was this program started by that one? For an app only one other app may open:
 //     if (!started_by("launcher")) return 1;
-// The opener must use run_program(). With run(), the starter is "shell".
+// The opener must use run_program() or start_program(). With run() and launch(), the starter is "shell".
 bool started_by(const char *name);
 
 // ---- graphics ----
-// Drawing goes to memory shared with the console server; gfx_flush() asks it to
-// show the result. Colours are 0xRRGGBB. The terminal is hidden between
-// gfx_begin and gfx_end.
-bool gfx_begin();
-void gfx_end();
+// Each program draws in its own windows, and gfx_flush() shows the result. Colours
+// are 0xRRGGBB. ui.h is easier for windows with buttons; this is for drawing it all yourself.
+
+// How a window looks and where it goes. The defaults are fine.
+struct WindowStyle {
+    int x = -1, y = -1;             // both -1: wherever there's room
+    bool fullscreen = false;        // covers the whole screen, with no title bar
+    bool desktop = false;           // the same, but behind all the other windows. There can only be one
+    int dock = 0;                   // for a desktop: the bottom this many pixels stay in front of the others
+    bool cursor = true;             // show the mouse pointer when it's fullscreen
+    uint32_t title = 0x3B6EA5, title_text = 0xFFFFFF, shadow = 0x101820;
+    int title_height = 26, radius = 8;
+};
+// Opens a window and draws in it from now on. w and h are the part inside the frame.
+// Returns its number, or 0 if it can't.
+int gfx_open(const char *title, int w, int h, const WindowStyle &style = {});
+// Changes the one you're drawing in. After a change of size, draw everything again.
+bool gfx_change(const char *title, int w, int h, const WindowStyle &style = {});
+void gfx_select(int window);        // if you have several: the one to draw in
+bool gfx_begin();                   // the whole screen, if you have no window yet
+void gfx_end();                     // closes the one you're drawing in
 bool gfx_active();
-int gfx_width();
+int gfx_width();                    // of what you're drawing in, or of the screen if that's nothing yet
 int gfx_height();
+int screen_width();
+int screen_height();
+// Draw in memory of your own instead: w * h colours, row by row. nullptr goes back.
+void gfx_target(uint32_t *pixels, int w, int h);
 void gfx_clip(int x, int y, int w, int h);
 // radius is how round the corners are; 0 is square.
 void gfx_rect(int x, int y, int w, int h, int radius, uint32_t color);
@@ -134,5 +207,17 @@ int gfx_text_width(const char *s, size_t n, int scale = 1);
 enum Font : int { FONT_SANS, FONT_BOLD, FONT_MONO };
 void gfx_font(Font font);
 void gfx_flush();
-void gfx_cursor(bool visible);      // the console server moves it by itself
-void gfx_resume();                  // run_program() calls this to put your picture back
+void gfx_cursor(bool visible);      // only matters in fullscreen
+
+// ---- everyone's windows ----
+// For docks and the like:  WindowInfo w = {}; while (next_window(&w)) print(w.title);
+struct WindowInfo {
+    int id;
+    char title[64];
+    uint32_t color;                 // of the title bar
+    bool focused, minimized;
+};
+bool next_window(WindowInfo *w);
+void focus_window(int id);          // brings it to the front, and back if it was minimized
+void minimize_window(int id);
+void close_window(int id);          // like clicking its x

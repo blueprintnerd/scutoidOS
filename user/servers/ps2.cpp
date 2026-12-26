@@ -21,7 +21,7 @@ void push_key(int key) {
 
 const char plain[] = "\0\x1b" "1234567890-=\b\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
 const char shifted[] = "\0\x1b" "!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
-bool shift_left, shift_right, ctrl, caps, extended;
+bool shift_left, shift_right, ctrl, alt, caps, extended;
 
 void keyboard_byte(uint8_t code) {
     if (code == 0xE0) { extended = true; return; }
@@ -29,6 +29,7 @@ void keyboard_byte(uint8_t code) {
     extended = false;
     code &= 0x7F;
     if (code == 0x1D) { ctrl = down; return; }
+    if (code == 0x38) { alt = down; return; }
     if (!ext && code == 0x2A) { shift_left = down; return; }
     if (!ext && code == 0x36) { shift_right = down; return; }
     if (!down) return;
@@ -47,6 +48,13 @@ void keyboard_byte(uint8_t code) {
         case 0x35: push_key('/'); break;
         default: break;
         }
+        return;
+    }
+    if (code == 0x0F && (ctrl || alt)) {
+        Message m;
+        m.type = MSG_SWITCH_WINDOW;
+        m.size = 0;
+        console.send(&m);
         return;
     }
     if (code == 0x3A) { caps = !caps; return; }

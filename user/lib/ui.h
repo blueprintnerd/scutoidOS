@@ -14,14 +14,16 @@
 // Go as low as you like: change `theme`, replace how buttons are drawn, put things
 // at exact positions, or take a box and draw in it with the gfx_ functions.
 
-struct Box { int x, y, w, h; };     // in screen pixels
+struct Box { int x, y, w, h; };     // in pixels, from the top left of the window
 
 struct Window {
     const char *title = "scone";
     int width = 320;
     int height = 0;             // 0: as tall as what's in it
-    int x = -1, y = -1;         // -1: in the middle
+    int x = -1, y = -1;         // on the screen. -1: wherever there's room
     bool fullscreen = false;    // the whole screen, with no title bar
+    bool desktop = false;       // the same, but behind every other window
+    int dock = 0;               // for a desktop: the bottom this many pixels stay in front of the others
     bool esc_closes = true;
 };
 
@@ -29,7 +31,7 @@ struct Window {
 // halfway through a frame to make one thing look different.
 enum ButtonState { UI_HOVER = 1, UI_DOWN = 2, UI_FOCUS = 4 };
 struct Theme {
-    uint32_t desktop = 0x1B2B3A, window = 0xECEFF4, shadow = 0x101820;
+    uint32_t window = 0xECEFF4, shadow = 0x101820;
     uint32_t title = 0x3B6EA5, title_text = 0xFFFFFF;
     uint32_t text = 0x20242C, faint = 0x8A93A0;
     uint32_t button = 0xFFFFFF, button_hover = 0xE3ECF7, button_down = 0xC5D3E6, button_text = 0x20242C;
@@ -70,4 +72,3 @@ bool ui_held(Box b);            // is the left button down over it?
 int ui_key();                   // the key just pressed, or 0
 void ui_text(int x, int y, const char *s, uint32_t color, int scale = 1);
 void ui_text_centered(Box b, const char *s, uint32_t color, int scale = 1);
-void ui_frame_rect(Box b, uint32_t color);      // an outline

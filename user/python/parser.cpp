@@ -857,22 +857,35 @@ struct Parser {
         return true;
     }
 
+    // A module's name, which can be like shapes.round.
     Node *dotted_name() {
         if (cur().kind != T_NAME) return unexpected();
         Node *n = node(N_ALIAS);
         n->val = cur().val;
         at++;
-        if (is(".")) return error("dotted module names aren't supported");
+        while (eat(".")) {
+            if (cur().kind != T_NAME) return unexpected();
+            n->val = join(n->val, cur().val);
+            at++;
+        }
         return n;
     }
 
     // name [as other]: val is the name, a->val the name to bind
-    Node *alias() {
+    Node *alias(bool dots = false) {
         Node *n = dotted_name();
         if (!n) return nullptr;
+        const char *dot = find_char(n->val.str()->s, '.');
+        if (dot && !dots) return error("there can't be a . in this name");
         n->a = n;
-        if (eat_kw("as")) { n->a = dotted_name(); if (!n->a) return nullptr; }
-        note_assigned(n->a->val);
+        if (eat_kw("as")) {
+            if (cur().kind != T_NAME) return unexpected();
+            n->a = node(N_ALIAS);
+            n->a->val = cur().val;
+            at++;
+            dot = nullptr;
+        }
+        note_assigned(dot ? intern(n->val.str()->s, dot - n->val.str()->s) : n->a->val);    // import a.b sets a
         return n;
     }
 
@@ -926,7 +939,7 @@ struct Parser {
             if (eat_kw("import")) {
                 Node *n = node(N_IMPORT, l);
                 do {
-                    Node *a = alias();
+                    Node *a = alias(true);
                     if (!a) return nullptr;
                     n->list.push(a);
                 } while (eat(","));

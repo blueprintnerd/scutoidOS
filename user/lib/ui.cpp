@@ -10,8 +10,9 @@ namespace {
 
 struct {
     Window *window;             // null when nothing is open
-    bool closing, reacting, dragging;
-    int drag_x, drag_y;
+    bool closing, reacting;
+    bool open;                  // on the screen, rather than only being measured
+    bool auto_height;
     int wait_ms;
 
     // the event being reacted to
@@ -31,8 +32,8 @@ struct {
 
 Box body() {
     Window *w = ui.window;
-    if (w->fullscreen) return {0, 0, gfx_width(), gfx_height()};
-    return {w->x, w->y, w->width, w->height};
+    if (w->fullscreen || w->desktop) return {0, 0, screen_width(), screen_height()};
+    return {0, 0, w->width, w->height};
 }
 
 bool inside(Box b, int x, int y) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; }
@@ -49,7 +50,6 @@ void clear_input() {
 }
 
 void begin() {
-    Window *w = ui.window;
     ui.last_count = ui.next_id;
     ui.next_id = 0;
     ui.wait_ms = 3600 * 1000;
@@ -57,24 +57,9 @@ void begin() {
     ui.placed = false;
 
     Box b = body();
-    gfx_clip(0, 0, gfx_width(), gfx_height());
-    if (!w->fullscreen) {
-        int top = b.y - theme.title_height, all = b.h + theme.title_height;
-        gfx_rect(0, 0, gfx_width(), gfx_height(), 0, theme.desktop);
-        gfx_rect(b.x + 4, top + 4, b.w + 2, all + 2, theme.window_radius + 1, theme.shadow);
-        gfx_rect(b.x - 1, top - 1, b.w + 2, all + 2, theme.window_radius + 1, theme.title);
-        gfx_clip(b.x, top, b.w - 26, theme.title_height);
-        gfx_font(FONT_BOLD);
-        ui_text(b.x + 8, top + (theme.title_height - 16) / 2, w->title, theme.title_text);
-        gfx_font(FONT_SANS);
-        gfx_clip(b.x, top, b.w, theme.title_height);
-        ui_text(b.x + b.w - 18, top + (theme.title_height - 16) / 2, "x", theme.title_text);
-    }
-    gfx_clip(b.x, b.y, b.w, b.h);
-    int radius = w->fullscreen ? 0 : theme.window_radius;
-    gfx_rect(b.x, b.y, b.w, b.h, radius, theme.window);
-    gfx_rect(b.x, b.y, b.w, radius < b.h ? radius : b.h, 0, theme.window);    // square where it meets the title bar
-    ui.y = ui.bottom = b.y + theme.padding;
+    gfx_clip(0, 0, b.w, b.h);
+    gfx_rect(0, 0, b.w, b.h, 0, theme.window);
+    ui.y = ui.bottom = theme.padding;
 }
 
 void react_to(const Event &e) {
@@ -84,26 +69,13 @@ void react_to(const Event &e) {
         if (e.key == 3 || (e.key == 27 && w->esc_closes)) ui.closing = true;
         if (e.key == '\t' && ui.next_id) ui.focus = (ui.focus + 1) % ui.next_id;
     }
+    if (e.type == Event::CLOSE) ui.closing = true;
     if (e.type != Event::MOUSE) return;
     ui.pressed = (e.buttons & 1) && !(ui.buttons & 1);
     ui.released = !(e.buttons & 1) && (ui.buttons & 1);
     ui.mouse_x = e.x;
     ui.mouse_y = e.y;
     ui.buttons = e.buttons;
-    if (w->fullscreen) return;
-    Box title = {w->x, w->y - theme.title_height, w->width, theme.title_height};
-    if (ui.pressed && inside(title, e.x, e.y)) {
-        if (e.x >= title.x + title.w - 26) ui.closing = true;
-        ui.dragging = true;
-        ui.drag_x = e.x - w->x;
-        ui.drag_y = e.y - w->y;
-    }
-    if (ui.dragging) {
-        w->x = e.x - ui.drag_x;
-        w->y = e.y - ui.drag_y;
-        if (w->y < theme.title_height) w->y = theme.title_height;
-    }
-    if (ui.released) ui.dragging = false;
 }
 
 // The box for the next widget.
@@ -149,38 +121,46 @@ bool key_click(const Reaction &r) { return (r.state & UI_FOCUS) && (ui.key == '\
 
 }
 
+// Makes the real window match what's in the Window and the theme.
+static bool show_window(Window *w) {
+    WindowStyle s;
+    s.x = w->x;
+    s.y = w->y;
+    s.fullscreen = w->fullscreen;
+    s.desktop = w->desktop;
+    s.dock = w->dock;
+    s.title = theme.title;
+    s.title_text = theme.title_text;
+    s.shadow = theme.shadow;
+    s.title_height = theme.title_height;
+    s.radius = theme.window_radius;
+    return ui.open ? gfx_change(w->title, w->width, w->height, s) : gfx_open(w->title, w->width, w->height, s);
+}
+
 bool ui_frame(Window *w) {
     if (!ui.window) {
-        if (!gfx_begin()) return false;
-        gfx_cursor(true);
+        if (!screen_width()) return false;
         ui = {};
         ui.window = w;
         ui.active = ui.caret_id = -1;
-        mouse_position(&ui.mouse_x, &ui.mouse_y);
-        if (w->width > gfx_width()) w->width = gfx_width();
+        ui.mouse_x = ui.mouse_y = -1;
+        ui.auto_height = w->height == 0;
+        // The first time round draws nothing. It only finds out how tall everything is.
+        gfx_target(nullptr, 0, 0);
         begin();
-        ui.reacting = true;     // go round once more, now that the size is known
         return true;
     }
-    static Window *sized;       // whose height we're choosing
-    if (sized != w) sized = w->height == 0 ? w : nullptr;
-    bool moved = false;
-    if (sized == w && !w->fullscreen) {
-        int h = ui.bottom + theme.padding - w->y;
-        if (h != w->height) { w->height = h; moved = true; }
-    }
-    if (!w->fullscreen && w->x < 0 && w->y < 0) {
-        w->x = (gfx_width() - w->width) / 2;
-        w->y = (gfx_height() - w->height + theme.title_height) / 2;
-        if (w->y < theme.title_height) w->y = theme.title_height;
-    }
-    if (ui.closing) {
+    bool whole = w->fullscreen || w->desktop;
+    int height = w->height;
+    if (ui.auto_height && !whole) w->height = ui.bottom + theme.padding;
+    if (ui.closing || !show_window(w)) {
+        if (ui.auto_height) w->height = 0;
         ui.window = nullptr;
-        sized = nullptr;
-        gfx_end();
+        if (ui.open) gfx_end();
         return false;
     }
-    if (ui.reacting || moved) {
+    if (!ui.open) { ui.open = true; mouse_position(&ui.mouse_x, &ui.mouse_y); ui.reacting = true; }
+    if (ui.reacting || w->height != height) {
         ui.reacting = false;
         clear_input();
         begin();
@@ -324,17 +304,11 @@ Box ui_box(int height) { return take(height); }
 
 bool ui_hover(Box b) { return inside(b, ui.mouse_x, ui.mouse_y); }
 bool ui_clicked(Box b) { return ui.pressed && ui_hover(b); }
-bool ui_held(Box b) { return (ui.buttons & 1) && !ui.dragging && ui_hover(b); }
+bool ui_held(Box b) { return (ui.buttons & 1) && ui_hover(b); }
 int ui_key() { return ui.key; }
 
 void ui_text(int x, int y, const char *s, uint32_t color, int scale) { gfx_text(x, y, s, strlen(s), color, scale); }
 void ui_text_centered(Box b, const char *s, uint32_t color, int scale) {
     int w = gfx_text_width(s, strlen(s), scale);
     ui_text(b.x + (b.w - w) / 2, b.y + (b.h - 16 * scale) / 2, s, color, scale);
-}
-void ui_frame_rect(Box b, uint32_t c) {
-    gfx_rect(b.x, b.y, b.w, 1, 0, c);
-    gfx_rect(b.x, b.y + b.h - 1, b.w, 1, 0, c);
-    gfx_rect(b.x, b.y, 1, b.h, 0, c);
-    gfx_rect(b.x + b.w - 1, b.y, 1, b.h, 0, c);
 }

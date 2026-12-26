@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "sys.h"
 
 namespace {
 
@@ -9,11 +10,6 @@ const Command *find_command(const char *name) {
     for (const Command *c = commands_start; c < commands_end; c++)
         if (!strcmp(c->name, name)) return c;
     return nullptr;
-}
-
-bool find_program(const char *name) {
-    for (const char *const *p = program_list; *p; p++) if (!strcmp(*p, name)) return true;
-    return false;
 }
 
 int split(char *s, char **argv) {
@@ -43,28 +39,33 @@ void complete(char *buf, size_t cap) {
     };
     if (!n) return;
     for (const Command *c = commands_start; c < commands_end; c++) consider(c->name);
-    for (const char *const *p = program_list; *p; p++) consider(*p);
-    for (const Script *s = scripts_start; s < scripts_end; s++) consider(s->name);
+    for (const AppInfo &a : installed_apps) if (!a.hidden) consider(a.id);
     if (matches == 1 && strlen(match) + 2 <= cap) ksnprintf(buf, cap, "%s ", match);
 }
 
 }
 
 // Run one line. Each command is a new process: `shell -c line` for the ones in
-// user/commands, the program itself for user/programs, or python for scripts.
+// user/commands, or the app itself for user/apps.
 static void run_line(const char *line) {
     char copy[LINE];
     char *argv[MAX_ARGS + 1];
     ksnprintf(copy, sizeof copy, "%s", line);
     int argc = split(copy, argv);
     if (!argc) return;
+    // Ending with & means don't wait for it.
+    size_t last = strlen(line);
+    while (last && line[last - 1] == ' ') last--;
+    if (last && line[last - 1] == '&') {
+        ksnprintf(copy, last, "%s", line);
+        run_in_background(copy);
+        return;
+    }
     if (find_command(argv[0])) {
         const char *args[] = {"shell", "-c", line};
         run_program("shell", 3, args);
-    } else if (find_program(argv[0])) {
+    } else if (const AppInfo *app = find_app(argv[0]); app && !app->hidden) {
         run_program(argv[0], argc, argv);
-    } else if (find_script(argv[0])) {
-        run_program("python", argc, argv);
     } else kprintf("\x1b[91m%s: unknown command\x1b[0m (try 'help')\n", argv[0]);
 }
 
@@ -82,9 +83,14 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    // A terminal in a window can be left with exit or Ctrl+D. The main one is always there.
+    bool window = argc == 2 && !strcmp(argv[1], "-w");
     print("\n  \x1b[93mscone\x1b[0m\n  Type 'help' for commands\n\n");
     static History history;
     char line[LINE];
-    for (;;)
-        if (readline("\x1b[92mscone\x1b[0m> ", line, sizeof line, &history, complete) >= 0) run_line(line);
+    for (;;) {
+        long n = readline("\x1b[92mscutoidOS\x1b[0m> ", line, sizeof line, &history, complete);
+        if (window && (n == READ_EOF || (n >= 0 && !strcmp(line, "exit")))) return 0;
+        if (n >= 0) run_line(line);
+    }
 }

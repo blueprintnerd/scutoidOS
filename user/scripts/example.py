@@ -5,8 +5,8 @@ import random
 
 # ---- variables ----
 int rounds = 5
-int scores[rounds]              # a list of 5 zeros
-char grades[] = "FDCBA"         # text
+int scores[rounds]      
+char grades[] = "FDCBA"         
 str player = input("Your name: ") or "Player"
 
 

@@ -1,7 +1,7 @@
 #include "abi.h"
 #include "interp.h"
 #include "scone.h"
-#include "script.h"
+#include "embedded.h"
 
 // The modules written in C++: math, random, time, scone and fb.
 // To add a module: write its functions, then add it to `modules` at the bottom.
@@ -127,10 +127,58 @@ const NativeDef time_functions[] = {
 
 Val o_run(Args &a) {
     if (a[0].t != STR) return fail("TypeError", "run() needs a string");
-    const char *argv[] = {"shell", "-c", a[0].str()->s};
-    run_program("shell", 3, argv);
+    run(a[0].str()->s);
     return Val::none();
 }
+Val o_launch(Args &a) {         // the same, but doesn't wait
+    if (a[0].t != STR) return fail("TypeError", "launch() needs a string");
+    return Val::boolean(launch(a[0].str()->s));
+}
+// list_apps() -> [{"id": "paint", "name": "Draw", ...}, ...]
+Val o_apps(Args &) {
+    auto *list = make<List>(LIST);
+    Val out = list;
+    for (const AppInfo &a : installed_apps) {
+        Val d = make<Dict>(DICT);
+        set_attr_in(d, "id", new_str(a.id));
+        set_attr_in(d, "name", new_str(a.name));
+        set_attr_in(d, "description", new_str(a.description));
+        set_attr_in(d, "color", Val::integer(a.color));
+        set_attr_in(d, "launcher", Val::boolean(a.launcher));
+        set_attr_in(d, "private", Val::boolean(a.hidden));
+        list->v.push(d);
+    }
+    return out;
+}
+// list_help() -> [{"app": "paint", "app_name": "Draw", "title": "Drawing", "text": "..."}, ...]
+Val o_help(Args &) {
+    auto *list = make<List>(LIST);
+    Val out = list;
+    for (const HelpPage &p : help_pages) {
+        Val d = make<Dict>(DICT);
+        set_attr_in(d, "app", new_str(p.app->id));
+        set_attr_in(d, "app_name", new_str(p.app->name));
+        set_attr_in(d, "title", new_str(p.title));
+        set_attr_in(d, "text", new_str(p.text));
+        list->v.push(d);
+    }
+    return out;
+}
+// app_file("levels/one.txt") -> what's in that file of the app's folder
+Val o_app_file(Args &a) {
+    if (a[0].t != STR) return fail("TypeError", "app_file() needs a name");
+    Text path;
+    path.add(S->folder);
+    path.add(a[0]);
+    path.add('\0');
+    const Embedded *e = find_embedded(path.b.d);
+    return e ? new_str(e->start, e->end - e->start) : fail("OSError", "there's no %s in the app's folder", a[0].str()->s);
+}
+Val o_started_by(Args &a) {
+    if (a[0].t != STR) return fail("TypeError", "started_by() needs a name");
+    return Val::boolean(started_by(a[0].str()->s));
+}
+Val o_terminal(Args &) { return Val::boolean(open_terminal()); }
 Val o_clear(Args &) { console_clear(); return Val::none(); }
 Val o_mem(Args &) {
     auto *t = make<List>(TUPLE);
@@ -154,6 +202,37 @@ int coord(const Val &v) {
 }
 uint32_t colour(const Val &v) { return v.is_int() ? static_cast<uint32_t>(v.i & 0xFFFFFF) : 0; }
 #define FB_ARGS() if (!numbers(a) || !ready()) return Val()
+
+// ---- windows. Without one, the first thing drawn takes the whole screen. ----
+
+int wanted_size(const Val &v) { int n = coord(v); return n < 1 ? 1 : n > 8192 ? 8192 : n; }
+// (title, width, height, colour of the title bar, x, y). The last three can be left out.
+bool window_args(Args &a, WindowStyle *style) {
+    bool good = a[0].t == STR;
+    for (int64_t i = 1; i < a.n; i++) if (!a[i].is_num()) good = false;
+    if (!good) { fail("TypeError", "expected (title, width, height, colour, x, y)"); return false; }
+    if (a.n > 3) style->title = colour(a[3]);
+    if (a.n > 5) { style->x = coord(a[4]); style->y = coord(a[5]); }
+    return true;
+}
+// Opens one, and returns its number.
+Val g_window(Args &a) {
+    WindowStyle style;
+    if (!window_args(a, &style)) return Val();
+    int id = gfx_open(a[0].str()->s, wanted_size(a[1]), wanted_size(a[2]), style);
+    return id ? Val::integer(id) : fail("OSError", "couldn't open a window");
+}
+// Changes the one we're drawing in.
+Val g_change(Args &a) {
+    WindowStyle style;
+    if (!window_args(a, &style)) return Val();
+    return Val::boolean(gfx_change(a[0].str()->s, wanted_size(a[1]), wanted_size(a[2]), style));
+}
+Val g_select(Args &a) { if (!ints(a)) return Val(); gfx_select(a[0].i > 0 && a[0].i < 1000 ? static_cast<int>(a[0].i) : 0); return Val::none(); }
+int last_window;                // which one fb.event()'s last result was for
+Val g_event_window(Args &) { return Val::integer(last_window); }
+Val g_screen_width(Args &) { return Val::integer(screen_width()); }
+Val g_screen_height(Args &) { return Val::integer(screen_height()); }
 
 Val g_width(Args &) { return Val::integer(gfx_width()); }
 Val g_height(Args &) { return Val::integer(gfx_height()); }
@@ -259,14 +338,16 @@ Val g_mouse(Args &) {
 }
 
 // event(timeout=0): waits up to that many seconds. Returns None,
-// ("key", name) or ("mouse", x, y, buttons).
+// ("key", name), ("mouse", x, y, buttons), or ("close",) when the x is clicked.
 Val g_event(Args &a) {
     if (!numbers(a)) return Val();
     double ms = a.n ? a[0].num() * 1000 : 0;
     Event e = next_event(ms > 0 ? ms > 1e12 ? 1000000000000ull : static_cast<uint64_t>(ms) : 0);
-    if (e.type == Event::NONE) return Val::none();
+    if (e.type == Event::NONE || e.type == Event::WINDOWS) return Val::none();
+    last_window = e.window;
     auto *t = make<List>(TUPLE);
     Val out = t;
+    if (e.type == Event::CLOSE) { t->v.push(intern("close")); return out; }
     if (e.type == Event::MOUSE) {
         t->v.push(intern("mouse"));
         t->v.push(Val::integer(e.x));
@@ -305,7 +386,9 @@ const NativeDef fb_functions[] = {
     {"ellipse", g_ellipse, 5, 6}, {"circle", g_circle, 4, 5}, {"text", g_text, 4, 5}, {"text_width", g_text_width, 1, 2}, {"font", g_font, 1, 1},
     {"clip", g_clip, 0, 4},
     {"flush", g_flush, 0, 0}, {"close", g_close, 0, 0}, {"cursor", g_cursor, 1, 1}, {"mouse", g_mouse, 0, 0},
-    {"event", g_event, 0, 1}, {nullptr, nullptr, 0, 0},
+    {"event", g_event, 0, 1}, {"window", g_window, 3, 6}, {"change", g_change, 3, 6}, {"select", g_select, 1, 1},
+    {"event_window", g_event_window, 0, 0}, {"screen_width", g_screen_width, 0, 0}, {"screen_height", g_screen_height, 0, 0},
+    {nullptr, nullptr, 0, 0},
 };
 
 // ---- the functions from user/lib/scone.h, under the same names ----
@@ -342,6 +425,7 @@ Val c_next_event(Args &a) {
     set_attr_in(attrs, "x", Val::integer(e.x));
     set_attr_in(attrs, "y", Val::integer(e.y));
     set_attr_in(attrs, "buttons", Val::integer(e.buttons));
+    set_attr_in(attrs, "window", Val::integer(e.window));
     return make<Inst>(cls, attrs);
 }
 Val c_input_clear(Args &) { input_clear(); return Val::none(); }
@@ -353,7 +437,7 @@ Val c_sleep_ms(Args &a) {
 }
 Val c_heap_total(Args &) { return Val::integer(static_cast<int64_t>(heap_total())); }
 Val c_heap_used(Args &) { return Val::integer(static_cast<int64_t>(heap_used())); }
-Val c_run_program(Args &a) {    // run_program("hello", ["hello", "Bob"]) -> did it work?
+Val run_with(Args &a, bool wait) {      // run_program("hello", ["hello", "Bob"]) -> did it work?
     if (a[0].t != STR) return fail("TypeError", "run_program() needs a name");
     const char *argv[32] = {a[0].str()->s};
     int argc = 1;
@@ -366,8 +450,10 @@ Val c_run_program(Args &a) {    // run_program("hello", ["hello", "Bob"]) -> did
             argv[argc++] = v.str()->s;
         }
     }
-    return Val::boolean(run_program(a[0].str()->s, argc, argv));
+    return Val::boolean(wait ? run_program(a[0].str()->s, argc, argv) : start_program(a[0].str()->s, argc, argv));
 }
+Val c_run_program(Args &a) { return run_with(a, true); }
+Val c_start_program(Args &a) { return run_with(a, false); }
 Val c_gfx_begin(Args &) { return Val::boolean(gfx_begin()); }
 Val c_gfx_active(Args &) { return Val::boolean(gfx_active()); }
 Val c_gfx_text(Args &a) {       // (x, y, text, length, colour, scale=1)
@@ -438,12 +524,16 @@ Val f_move(Args &a) { return paths(a, 2) ? done(a[0], move_file(a[0].str()->s, a
 const NativeDef scone_functions[] = {
     {"load_file", f_load, 1, 1}, {"save_file", f_save, 2, 2}, {"append_file", f_append, 2, 2}, {"list_files", f_list, 0, 1},
     {"file_exists", f_exists, 1, 1}, {"delete_file", f_delete, 1, 1}, {"make_folder", f_folder, 1, 1}, {"move_file", f_move, 2, 2},
-    {"run", o_run, 1, 1}, {"clear", o_clear, 0, 0}, {"mem", o_mem, 0, 0},
+    {"run", o_run, 1, 1}, {"launch", o_launch, 1, 1}, {"open_terminal", o_terminal, 0, 0},
+    {"list_apps", o_apps, 0, 0}, {"list_help", o_help, 0, 0}, {"app_file", o_app_file, 1, 1}, {"started_by", o_started_by, 1, 1}, {"start_program", c_start_program, 1, 2},
+    {"clear", o_clear, 0, 0}, {"mem", o_mem, 0, 0},
     {"kprintf", c_kprintf, 1, -1}, {"console_clear", o_clear, 0, 0}, {"readline", c_readline, 0, 1},
     {"read_key", c_read_key, 0, 0}, {"next_event", c_next_event, 1, 1}, {"input_clear", c_input_clear, 0, 0},
     {"mouse_position", g_mouse, 0, 0}, {"uptime_ms", c_uptime_ms, 0, 0}, {"sleep_ms", c_sleep_ms, 1, 1},
     {"heap_total", c_heap_total, 0, 0}, {"heap_used", c_heap_used, 0, 0}, {"run_program", c_run_program, 1, 2},
-    {"gfx_begin", c_gfx_begin, 0, 0}, {"gfx_end", g_close, 0, 0}, {"gfx_active", c_gfx_active, 0, 0},
+    {"gfx_begin", c_gfx_begin, 0, 0}, {"gfx_open", g_window, 3, 6}, {"gfx_change", g_change, 3, 6}, {"gfx_select", g_select, 1, 1},
+    {"screen_width", g_screen_width, 0, 0}, {"screen_height", g_screen_height, 0, 0},
+    {"gfx_end", g_close, 0, 0}, {"gfx_active", c_gfx_active, 0, 0},
     {"gfx_width", g_width, 0, 0}, {"gfx_height", g_height, 0, 0}, {"gfx_clip", g_clip, 4, 4},
     {"gfx_rect", c_gfx_rect, 6, 6}, {"gfx_get", g_get, 2, 2}, {"gfx_line", g_line, 5, 5},
     {"gfx_ellipse", g_ellipse, 5, 6}, {"gfx_text", c_gfx_text, 5, 6}, {"gfx_text_width", c_text_width, 2, 3}, {"gfx_font", g_font, 1, 1},
@@ -464,6 +554,8 @@ void add_scone_constants(const Val &attrs) {
     set_attr_in(c->attrs, "NONE", Val::integer(Event::NONE));
     set_attr_in(c->attrs, "KEY", Val::integer(Event::KEY));
     set_attr_in(c->attrs, "MOUSE", Val::integer(Event::MOUSE));
+    set_attr_in(c->attrs, "CLOSE", Val::integer(Event::CLOSE));
+    set_attr_in(c->attrs, "WINDOWS", Val::integer(Event::WINDOWS));
     set_attr_in(attrs, "Event", cls);
 }
 

@@ -1,0 +1,7 @@
+{
+    "name": "Launcher",
+    "description": "The desktop, with the dock",
+    "language": "c++",
+    "color": "#0B3B36",
+    "launcher": false
+}

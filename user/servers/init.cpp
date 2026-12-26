@@ -66,6 +66,7 @@ void start(ServiceInfo &s) {
     if (s.screen) {
         SystemInfo i = sys_info();
         sys_grant(pid, GRANT_MEMORY, i.fb_address, uint64_t{i.fb_pitch} * i.fb_height);
+        sys_grant(pid, GRANT_KILL, 0);          // for closing windows that don't answer
     }
     if (s.disk) {
         sys_grant(pid, GRANT_MEMORY, disk_registers, 4096);
@@ -119,7 +120,7 @@ int main(int, char **) {
         case MSG_RESTART: {
             ServiceInfo *s = find(m);
             m.a[0] = s != nullptr;
-            if (s && s->pid) { s->crashes = 0; sys_kill(s->pid); }     // child_ended() starts it again
+            if (s && s->pid) { s->crashes = 0; sys_kill(s->pid); }
             else if (s) start(*s);
             break;
         }

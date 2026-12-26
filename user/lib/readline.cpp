@@ -41,7 +41,7 @@ long readline(const char *prompt, char *buf, size_t cap, History *history,
     };
 
     for (;;) {
-        int k = read_key();
+        int k = terminal_key();
         switch (k) {
         case '\n':
             console_write(buf + pos, len - pos);

@@ -1,0 +1,22 @@
+__main__ helper 8
+12 12 12 3
+9 the shapes 16
+shapes.deep.er True True 5
+1 1
+2 2
+ModuleNotFoundError no module named 'nothing'
+ModuleNotFoundError no module named 'shapes.nothing'
+ImportError cannot import name 'nothing' from 'shapes'
+ModuleNotFoundError no module named 'helper.inside'
+half
+NameError name 'missing' is not defined
+half
+NameError name 'missing' is not defined
+3
+'apple\npear\n'
+OSError there's no data/none.txt in the app's folder
+Test
+[{'app': 'package', 'app_name': 'Test', 'title': 'A title', 'text': 'Some text\nand more'}]
+[91m  package/main.py, line 52
+  package/helper.py, line 8, in crash
+ZeroDivisionError: integer division or modulo by zero[0m

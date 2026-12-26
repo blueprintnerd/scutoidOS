@@ -72,6 +72,7 @@ static char *add(char *end, unsigned long n, int digits) {
 // it a 512-byte message and sleep until its answer replaces ours.
 
 static long console;            // its process id
+static long window;             // its number for our window
 
 static long find_console() {
     // init is always process 1, and knows where the servers are.
@@ -107,23 +108,38 @@ static void print(const char *s) {
 // pixel, 0xRRGGBB, left to right and top to bottom. That's all graphics is.
 
 static uint32_t *pixels;
-static int screen_w, screen_h;
+constexpr int WIDTH = 380, HEIGHT = 268;
 
-static bool open_screen() {
-    Message m = ask(MSG_GFX_BEGIN);                     // -> an id for the memory
-    if (m.a[0] <= 0) return false;
-    long address = syscall(SYS_SHM_MAP, m.a[0]);        // -> where we can see it
+static bool open_window() {
+    // What it should look like. The console draws the frame, and moves it by itself.
+    WindowSpec spec = {};
+    spec.x = spec.y = -1;                               // anywhere
+    spec.w = WIDTH;
+    spec.h = HEIGHT;
+    spec.title_color = 0xC162DE;
+    spec.title_text = 0xFFFFFF;
+    spec.shadow = 0x101820;
+    spec.title_height = 26;
+    add(spec.title, "Launcher");
+
+    Message m = {};
+    m.type = MSG_WINDOW_OPEN;
+    m.size = sizeof spec;
+    memcpy(m.data, &spec, sizeof spec);
+    syscall(SYS_CALL, console, reinterpret_cast<long>(&m));
+    window = m.a[0];
+    if (window <= 0) return false;
+    long address = syscall(SYS_SHM_MAP, m.a[1]);        // the memory's id -> where we can see it
     if (address < 0) return false;
     pixels = reinterpret_cast<uint32_t *>(address);
-    ask(MSG_GFX_CURSOR, 1);
     return true;
 }
 
 static void pixel(int x, int y, uint32_t color) {
     // Without this check, drawing off the edge would write over other memory, or
     // crash us.
-    if (x < 0 || y < 0 || x >= screen_w || y >= screen_h) return;
-    pixels[y * screen_w + x] = color;
+    if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return;
+    pixels[y * WIDTH + x] = color;
 }
 
 static void rect(int x, int y, int w, int h, uint32_t color) {
@@ -163,7 +179,7 @@ static void text(int x, int y, const char *s, uint32_t color, int scale = 1) {
 
 // ---- 6. Running another program ---------------------- (lib/terminal.cpp) ----
 
-static void run(const char *line, bool pause) {
+static void launch(const char *line) {
     // The new process's argv, as one block: "shell\0-c\0paint\0"
     char args[128];
     char *end = add(args, "shell") + 1;
@@ -172,61 +188,42 @@ static void run(const char *line, bool pause) {
     long pid = syscall(SYS_SPAWN, reinterpret_cast<long>("shell"), reinterpret_cast<long>(args), end - args);
     if (pid < 0) return;
 
-    ask(MSG_FOREGROUND, pid);           // Ctrl+C goes to it. This also takes the screen from us.
+    // It gets a terminal of its own, which shows up if there's anything to see in it.
+    Message m = {};
+    m.type = MSG_STARTING;
+    m.a[0] = pid;
+    m.a[1] = START_TERMINAL;
+    m.size = length(line) + 1;
+    memcpy(m.data, line, static_cast<size_t>(m.size));
+    syscall(SYS_CALL, console, reinterpret_cast<long>(&m));
     syscall(SYS_START, pid);
-
-    // Sleep until it ends. The kernel wakes us with a message that isn't from
-    // anyone, with a bit set for each kind of thing that has happened.
-    Exit how;
-    while (syscall(SYS_WAIT, reinterpret_cast<long>(&how)) != pid) {
-        Message m;
-        if (syscall(SYS_RECV, ANYONE, reinterpret_cast<long>(&m), FOREVER) < 0) continue;
-        if (m.from == KERNEL_PID && m.a[0] & N_KILL) syscall(SYS_KILL, pid);    // Ctrl+backslash
-    }
-
-    SystemInfo me;
-    syscall(SYS_INFO, reinterpret_cast<long>(&me));
-    ask(MSG_FOREGROUND, me.pid);
-    if (pause) {
-        print("[press any key to go back]\n");
-        while (ask(MSG_READ_EVENT, 3600 * 1000).a[0] != 1) {}       // 1 is a key, 2 is the mouse
-    }
-
-    // Our turn with the screen ended, so give back the memory and start again.
-    syscall(SYS_SHM_UNMAP, reinterpret_cast<long>(pixels));
-    if (!open_screen()) syscall(SYS_EXIT, 1);
+    // And that's multitasking: we don't wait for it, so both of us are running now.
 }
 
 
 // ---- 7. The window ------------------------------------------- (lib/ui.cpp) ----
 //
-// There's no such thing as a window or a button. There are rectangles, and we have
+// The console knows about windows, but not what's in them. There are rectangles, and we have
 // to remember where we drew them so we can tell if the mouse is in one.
 
 struct App {
     const char *name, *label;
     uint32_t color;
-    bool text;
 };
 static const App apps[] = {
-    {"paint", "Paint", 0xE05561, false},
-    {"example", "Quiz", 0x8CC265, true},
-    {"qtdemo", "St demo", 0x4AA5F0, false},
-    {"ps", "Processes", 0xE5C07B, true},
+    {"paint", "Paint", 0xE05561},
+    {"example", "Quiz", 0x8CC265},
+    {"componentmall", "Components", 0x4AA5F0},
+    {"ps", "Processes", 0xE5C07B},
 };
 
 struct Box { int x, y, w, h; };
 static bool in(Box b, int x, int y) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; }
 
 // The toolkit works all these positions out. Here, somebody added them up.
-constexpr int WIDTH = 380, HEIGHT = 268, TITLE = 26;
-static int win_x, win_y;                    // the top left, under the title bar
-
-static Box app_box(int i) { return {win_x + 12 + i % 2 * 182, win_y + 40 + i / 2 * 72, 174, 64}; }
-static Box input_box() { return {win_x + 12, win_y + 188, 356, 30}; }
-static Box close_box() { return {win_x + 12, win_y + 226, 356, 30}; }
-static Box title_box() { return {win_x, win_y - TITLE, WIDTH, TITLE}; }
-static Box x_box() { return {win_x + WIDTH - 26, win_y - TITLE, 26, TITLE}; }
+static Box app_box(int i) { return {12 + i % 2 * 182, 40 + i / 2 * 72, 174, 64}; }
+static Box input_box() { return {12, 188, 356, 30}; }
+static Box close_box() { return {12, 226, 356, 30}; }
 
 static unsigned long uptime() {
     SystemInfo info;
@@ -235,12 +232,9 @@ static unsigned long uptime() {
 }
 
 static void draw(int mouse_x, int mouse_y, bool button_down, const char *command) {
-    rect(0, 0, screen_w, screen_h, 0x1B2B3A);                                       // desktop
-    rect(win_x + 4, win_y - TITLE + 4, WIDTH + 2, HEIGHT + TITLE + 2, 0x101820);    // shadow
-    rect(win_x - 1, win_y - TITLE - 1, WIDTH + 2, HEIGHT + TITLE + 2, 0xC162DE);    // border and title
-    rect(win_x, win_y, WIDTH, HEIGHT, 0x1E2430);
-    text(win_x + 8, win_y - TITLE + 5, "Launcher", 0xFFFFFF);
-    text(win_x + WIDTH - 18, win_y - TITLE + 5, "x", 0xFFFFFF);
+    // (The toolkit draws somewhere else first and copies it here when it's done, so
+    // that moving another window over this one never shows half a picture.)
+    rect(0, 0, WIDTH, HEIGHT, 0x1E2430);
 
     char line[40];
     unsigned long s = uptime() / 1000;
@@ -248,7 +242,7 @@ static void draw(int mouse_x, int mouse_y, bool button_down, const char *command
     end = add(end, s / 60, 1);
     end = add(end, ":");
     add(end, s % 60, 2);
-    text(win_x + 12, win_y + 14, line, 0xD7DAE0);
+    text(12, 14, line, 0xD7DAE0);
 
     for (int i = 0; i < 4; i++) {
         Box b = app_box(i);
@@ -273,7 +267,13 @@ static void draw(int mouse_x, int mouse_y, bool button_down, const char *command
     outline(b.x, b.y, b.w, b.h, 0x9AA5B4);
     text(b.x + (b.w - 5 * 8) / 2, b.y + 7, "Close", 0x20242C);
 
-    ask(MSG_GFX_FLUSH);         // nothing is visible until the console copies it to the screen
+    // Nothing is visible until the console hears that it changed, and where.
+    Message m = {};
+    m.type = MSG_WINDOW_FLUSH;
+    m.a[0] = window;
+    m.a[3] = WIDTH;
+    m.a[4] = HEIGHT;
+    syscall(SYS_CALL, console, reinterpret_cast<long>(&m));
 }
 
 
@@ -281,18 +281,11 @@ static void draw(int mouse_x, int mouse_y, bool button_down, const char *command
 
 static void launcher() {
     console = find_console();
-    SystemInfo info;
-    syscall(SYS_INFO, reinterpret_cast<long>(&info));
-    screen_w = static_cast<int>(info.fb_width);
-    screen_h = static_cast<int>(info.fb_height);
-    if (!console || !open_screen()) return;
-    win_x = (screen_w - WIDTH) / 2;
-    win_y = (screen_h - HEIGHT + TITLE) / 2;
+    if (!console || !open_window()) return;
 
-    Message where = ask(MSG_MOUSE_WHERE);
+    Message where = ask(MSG_MOUSE_WHERE, window);
     int mouse_x = static_cast<int>(where.a[0]), mouse_y = static_cast<int>(where.a[1]);
-    bool was_down = false, dragging = false, close_pressed = false;
-    int grab_x = 0, grab_y = 0;
+    bool was_down = false, close_pressed = false;
     char command[40] = "";                  // as many letters as fit in the box
     int typed = 0;
 
@@ -301,6 +294,12 @@ static void launcher() {
 
         // Sleep until something happens, or for a second, to update the clock.
         Message e = ask(MSG_READ_EVENT, 1000);
+
+        // Programs that ended keep their number until we've asked about them.
+        Exit how;
+        while (syscall(SYS_WAIT, reinterpret_cast<long>(&how)) > 0) {}
+
+        if (e.a[0] == 3) break;                             // the x in the title bar
 
         if (e.a[0] == 1) {                                  // a key
             long key = e.a[1];
@@ -311,7 +310,7 @@ static void launcher() {
                 command[typed] = '\0';
             }
             if (key == '\n' && typed) {
-                run(command, true);
+                launch(command);
                 command[typed = 0] = '\0';
             }
         }
@@ -324,24 +323,8 @@ static void launcher() {
             bool down = e.a[3] & 1, pressed = down && !was_down, released = !down && was_down;
             was_down = down;
 
-            if (pressed && in(x_box(), mouse_x, mouse_y)) break;
-            if (pressed && in(title_box(), mouse_x, mouse_y)) {
-                dragging = true;
-                grab_x = mouse_x - win_x;
-                grab_y = mouse_y - win_y;
-            }
-            if (dragging) {
-                win_x = mouse_x - grab_x;
-                win_y = mouse_y - grab_y;
-                if (win_y < TITLE) win_y = TITLE;
-            }
-            if (released) dragging = false;
-
             for (int i = 0; i < 4; i++)
-                if (pressed && in(app_box(i), mouse_x, mouse_y)) {
-                    run(apps[i].name, apps[i].text);
-                    was_down = false;       // it was let go while the other program was open
-                }
+                if (pressed && in(app_box(i), mouse_x, mouse_y)) launch(apps[i].name);
 
             // A proper button only counts if you press and let go on it.
             bool on_close = in(close_box(), mouse_x, mouse_y);
@@ -349,7 +332,7 @@ static void launcher() {
             if (released && close_pressed && on_close) break;
         }
     }
-    ask(MSG_GFX_END);
+    ask(MSG_WINDOW_CLOSE, window);
 }
 
 

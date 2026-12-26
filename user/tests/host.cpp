@@ -2,13 +2,14 @@
 // Stands in for the parts of user/lib that Python uses.
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <malloc.h>
 #include "py.h"
 #include "scone.h"
-#include "script.h"
+#include "embedded.h"
 
 volatile bool interrupt_requested;
 static size_t used;
@@ -43,6 +44,15 @@ void input_clear() {}
 int read_key() { return 'g'; }
 void mouse_position(int *x, int *y) { *x = *y = 0; }
 bool run_program(const char *, int, const char *const *argv) { printf("[ran: %s]\n", argv[2]); return true; }
+bool run(const char *line, bool) { printf("[ran: %s]\n", line); return true; }
+bool launch(const char *) { return true; }
+bool start_program(const char *, int, const char *const *) { return true; }
+bool started_by(const char *) { return false; }
+static const AppInfo test_app = {"package", "Test", "", 0x123456, "package/main.py", true, false};
+const AppList installed_apps = {&test_app, 1};
+static const HelpPage test_page = {&test_app, "A title", "Some text\nand more"};
+const HelpList help_pages = {&test_page, 1};
+bool open_terminal() { return true; }
 
 long readline(const char *prompt, char *buf, size_t cap, History *, void (*)(char *, size_t)) {
     printf("%s", prompt);
@@ -81,6 +91,11 @@ const char *error_text(int64_t e) { return e == -7 ? "not found" : "already exis
 
 static bool active;
 bool gfx_begin() { return active = true; }
+int gfx_open(const char *, int, int, const WindowStyle &) { active = true; return 1; }
+bool gfx_change(const char *, int, int, const WindowStyle &) { return active; }
+void gfx_select(int) {}
+int screen_width() { return 1280; }
+int screen_height() { return 800; }
 void gfx_end() { active = false; }
 bool gfx_active() { return active; }
 int gfx_width() { return 1280; }
@@ -103,21 +118,26 @@ static std::string slurp(const std::string &path) {
     return s.str();
 }
 
-const Script *find_script(const char *name) {
-    static std::string text;
-    static Script s;
-    text = slurp(std::string("scripts/") + name + ".py");
-    if (text.empty()) return nullptr;
-    s = {name, text.data(), text.data() + text.size()};
-    return &s;
+// "package/shapes/round.py" is in tests/scone/, and "qt.py" is in lib/.
+const Embedded *find_embedded(const char *name) {
+    static std::map<std::string, std::pair<std::string, Embedded>> seen;     // the interpreter keeps pointers to these
+    auto &e = seen[name];
+    std::string path = std::string(std::string(name).find('/') != std::string::npos ? "tests/scone/" : "lib/") + name;
+    if (!std::filesystem::is_regular_file(path)) return nullptr;
+    e.first = slurp(path);
+    e.second = {seen.find(name)->first.c_str(), e.first.data(), e.first.data() + e.first.size()};
+    return &e.second;
 }
+bool embedded_folder(const char *name) { return std::filesystem::is_directory(std::string("tests/scone/") + name); }
 
 int main(int argc, char **argv) {
     py_stack_limit = reinterpret_cast<uintptr_t>(__builtin_frame_address(0)) - 7 * 1024 * 1024;
     if (argc < 2) { py_repl(); }
     else {
         std::string src = slurp(argv[1]);
-        py_run("test", src.data(), src.size(), argc - 1, argv + 1);
+        // tests/scone/package/main.py is an app of several files.
+        std::string name = std::string(argv[1]).find("/package/") != std::string::npos ? "package/main.py" : "test";
+        py_run(name.c_str(), src.data(), src.size(), argc - 1, argv + 1);
     }
     fflush(stdout);
     if (used) { fprintf(stderr, "LEAK: %zu bytes still allocated\n", used); return 1; }

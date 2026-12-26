@@ -4,7 +4,6 @@
 
 Task tasks[MAX_TASKS];
 Task *current;
-uint64_t ticks;
 bool need_schedule;
 
 extern "C" void switch_stack(uint64_t *save, uint64_t load);
@@ -112,6 +111,7 @@ int64_t task_spawn(const char *name, const char *args, size_t length, int parent
     }
     memcpy(phys_to_virt(args_page), args, length);
     ksnprintf(t->name, sizeof t->name, "%s", name);
+    for (size_t i = 0; i + 1 < sizeof t->first && i < length && args[i]; i++) t->first[i] = args[i];
     t->pid = next_pid++;
     t->parent = parent;
     t->next_shared = USER_SHARED;
@@ -173,8 +173,12 @@ void task_end(Task *t, int32_t status, int32_t fault, uint64_t rip, uint64_t add
     t->space = 0;
     t->pages = 0;
 
-    for (Task &x : tasks) {
+    uint64_t slot = 1ull << (t - tasks);
+    for (int i = 0; i < MAX_TASKS; i++) {
+        Task &x = tasks[i];
+        x.watchers &= ~slot;                    // whoever gets this slot next didn't ask
         if (x.state == FREE || &x == t) continue;
+        if (t->watchers & 1ull << i) notify(&x, N_ENDED);
         // Anyone waiting on it would wait forever.
         if ((x.state == SENDING || x.state == RECEIVING) && x.peer == t->pid) wake(&x, E_DEAD);
         // Its children become init's.
@@ -216,10 +220,12 @@ void schedule() {
 }
 
 void timer_tick() {
-    ticks++;
-    if (current && current->state == READY) current->cpu_ticks++;
+    static uint64_t last;
+    uint64_t now = clock_ms();
+    if (current && current->state == READY) current->cpu_ms += now - last;
+    last = now;
     for (Task &t : tasks)
-        if (t.state == RECEIVING && t.deadline && ticks >= t.deadline) wake(&t, E_TIMEOUT);
+        if (t.state == RECEIVING && t.deadline && now >= t.deadline) wake(&t, E_TIMEOUT);
     need_schedule = true;
 }
 

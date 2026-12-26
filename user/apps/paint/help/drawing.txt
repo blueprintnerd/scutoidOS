@@ -1,0 +1,8 @@
+Drawing
+Hold the left mouse button and move to draw.
+
+Click a colour at the top to use it. The last one is the background, so it works as an eraser.
+
+Up and Down change the size of the brush.
+The c key clears the picture.
+Esc closes Draw. Pictures are not saved.

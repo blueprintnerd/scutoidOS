@@ -1,10 +1,10 @@
 from qt import *
-from scone import run
+from scone import launch
 
 
 class main(QWidget):
     def open_paint(self):
-        run("paint")
+        launch("paint")
 
     def __init__(self):
         super().__init__()

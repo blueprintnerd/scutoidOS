@@ -8,7 +8,10 @@ void *memcpy(void *__restrict dest, const void *__restrict src, size_t n) {
     auto *pdest = static_cast<uint8_t *>(dest);
     const auto *psrc = static_cast<const uint8_t *>(src);
 
-    for (size_t i = 0; i < n; i++) {
+    // Whole pictures get copied with this, so do it 8 bytes at a time.
+    size_t words = n / 8;
+    __asm__ volatile ("rep movsq" : "+D"(pdest), "+S"(psrc), "+c"(words) : : "memory");
+    for (size_t i = 0; i < n % 8; i++) {
         pdest[i] = psrc[i];
     }
 

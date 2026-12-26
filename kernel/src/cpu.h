@@ -11,9 +11,10 @@ struct Frame {
 };
 
 constexpr uint64_t KERNEL_CS = 0x08, USER_DS = 0x18 | 3, USER_CS = 0x20 | 3;
-constexpr uint32_t TICK_HZ = 250;
+constexpr uint32_t TICK_HZ = 250;               // at most: see clock_ms()
 
 void cpu_init();
+uint64_t clock_ms();            // since we booted
 void cpu_set_kernel_stack(uint64_t top);        // used when a program is interrupted
 void cpu_allow_ports(uint32_t first, uint32_t last, bool allow);
 void irq_enable(int line, bool on);
