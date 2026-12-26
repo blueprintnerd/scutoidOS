@@ -34,7 +34,6 @@ int split(char *s, char **argv) {
     return argc;
 }
 
-// Tab: finish the first word if only one thing matches.
 void complete(char *buf, size_t cap) {
     size_t n = strlen(buf);
     const char *match = nullptr;
@@ -83,7 +82,7 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    print("\n  \x1b[93mscone\x1b[0m\n  Type 'help' for commands, or 'py' for Python.\n\n");
+    print("\n  \x1b[93mscone\x1b[0m\n  Type 'help' for commands\n\n");
     static History history;
     char line[LINE];
     for (;;)

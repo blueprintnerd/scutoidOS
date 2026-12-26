@@ -1,3 +1,4 @@
+#include "abi.h"
 #include "interp.h"
 #include "scone.h"
 #include "script.h"
@@ -379,7 +380,64 @@ Val c_gfx_text(Args &a) {       // (x, y, text, length, colour, scale=1)
     return Val::none();
 }
 
+// ---- files. What goes wrong is raised as OSError. ----
+
+Val file_failed(const Val &path, int64_t error) { return fail("OSError", "%s: %s", path.str()->s, error_text(error)); }
+bool paths(Args &a, int64_t count) {
+    for (int64_t i = 0; i < count; i++) {
+        if (a[i].t != STR) { fail("TypeError", "expected a path, not %s", type_name(a[i])); return false; }
+        if (static_cast<int64_t>(strlen(a[i].str()->s)) != a[i].str()->n) { fail("ValueError", "a path can't have '\\0' in it"); return false; }
+    }
+    return true;
+}
+Val f_load(Args &a) {           // load_file(path) -> everything in it
+    if (!paths(a, 1)) return Val();
+    size_t size;
+    int64_t error;
+    char *data = load_file(a[0].str()->s, &size, &error);
+    if (!data) return file_failed(a[0], error);
+    Val out = new_str(data, static_cast<int64_t>(size));
+    kfree(data);
+    return out;
+}
+Val store(Args &a, bool add) {
+    if (!paths(a, 1)) return Val();
+    if (a[1].t != STR) return fail("TypeError", "only text can go in a file, not %s: use str()", type_name(a[1]));
+    const Str *s = a[1].str();
+    int64_t r = add ? write_file(a[0].str()->s, s->s, static_cast<size_t>(s->n), FILE_END)
+                    : save_file(a[0].str()->s, s->s, static_cast<size_t>(s->n));
+    return r < 0 ? file_failed(a[0], r) : Val::none();
+}
+Val f_save(Args &a) { return store(a, false); }
+Val f_append(Args &a) { return store(a, true); }
+Val f_list(Args &a) {           // list_files(folder="/") -> names. Folders end with a /.
+    if (!paths(a, a.n)) return Val();
+    auto *list = make<List>(LIST);
+    Val out = list;
+    FileInfo f = {};
+    while (next_file(a.n ? a[0].str()->s : "/", &f)) {
+        Text name;
+        name.add(f.name);
+        if (f.folder) name.add('/');
+        list->v.push(name.done());
+    }
+    if (f.error) return a.n ? file_failed(a[0], f.error) : fail("OSError", "%s", error_text(f.error));
+    return out;
+}
+Val f_exists(Args &a) {
+    if (!paths(a, 1)) return Val();
+    FileInfo f;
+    int64_t r = file_info(a[0].str()->s, &f);
+    return r && r != E_NOT_FOUND ? file_failed(a[0], r) : Val::boolean(!r);
+}
+Val done(const Val &path, int64_t r) { return r < 0 ? file_failed(path, r) : Val::none(); }
+Val f_delete(Args &a) { return paths(a, 1) ? done(a[0], delete_file(a[0].str()->s)) : Val(); }
+Val f_folder(Args &a) { return paths(a, 1) ? done(a[0], make_folder(a[0].str()->s)) : Val(); }
+Val f_move(Args &a) { return paths(a, 2) ? done(a[0], move_file(a[0].str()->s, a[1].str()->s)) : Val(); }
+
 const NativeDef scone_functions[] = {
+    {"load_file", f_load, 1, 1}, {"save_file", f_save, 2, 2}, {"append_file", f_append, 2, 2}, {"list_files", f_list, 0, 1},
+    {"file_exists", f_exists, 1, 1}, {"delete_file", f_delete, 1, 1}, {"make_folder", f_folder, 1, 1}, {"move_file", f_move, 2, 2},
     {"run", o_run, 1, 1}, {"clear", o_clear, 0, 0}, {"mem", o_mem, 0, 0},
     {"kprintf", c_kprintf, 1, -1}, {"console_clear", o_clear, 0, 0}, {"readline", c_readline, 0, 1},
     {"read_key", c_read_key, 0, 0}, {"next_event", c_next_event, 1, 1}, {"input_clear", c_input_clear, 0, 0},

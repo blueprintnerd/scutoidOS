@@ -137,6 +137,15 @@ bool run_program(const char *name, int argc, const char *const *argv) {
     return ok;
 }
 
+bool started_by(const char *name) {
+    static TaskInfo t[64];
+    int64_t n = syscall(SYS_TASKS, as_arg(t), 64);
+    int me = sys_info().pid, parent = 0;
+    for (int64_t i = 0; i < n; i++) if (t[i].pid == me) parent = t[i].parent;
+    for (int64_t i = 0; i < n; i++) if (t[i].pid == parent) return !strcmp(t[i].name, name);
+    return false;
+}
+
 bool run(const char *line, bool pause) {
     const char *argv[] = {"shell", "-c", line};
     bool ok = run_and_wait("shell", 3, argv);

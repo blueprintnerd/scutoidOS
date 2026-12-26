@@ -57,6 +57,17 @@ keys, the mouse and graphics. `user/lib/scone.h` lists everything you can call.
 There's no C or C++ standard library, so no `printf`, `std::string` or `new`: use `kprintf`, `kmalloc` and `kfree`.
 Names can be up to 15 letters.
 
+### Private programs
+
+To make a program that only one other program can open, check who started it:
+
+```cpp
+if (!started_by("launcher")) { print("Open me from the launcher.\n"); return 1; }
+```
+
+The opener uses `run_program`, not `run`. If the file's name starts with `_`, the program is also left out of `help` and
+Tab, and can't be typed at the prompt.
+
 ### Windows in C++
 
 `user/lib/ui.h` gives you windows without taking over: you own the loop, and each time round you say what's in it.
@@ -89,6 +100,28 @@ Use whichever level you need, and mix them freely:
 
 If a program crashes, scone prints the address (`rip`). To find the line, run
 `addr2line -e user/bin/NAME ADDRESS` in WSL.
+
+### Files
+
+Files live on a FAT32 disk, in `disk.img`. The first build makes it (128 MB), and later builds and `make clean` leave it
+alone. Delete it to start again with an empty one. At the prompt: `ls`, `cat`, `write`, `mkdir`, `cp`, `mv` and `rm`.
+
+```cpp
+save_file("/notes.txt", "hello", 5);
+size_t size;
+if (char *text = load_file("/notes.txt", &size)) { print(text); kfree(text); }
+
+FileInfo f = {};
+while (next_file("/", &f)) kprintf("%s: %lu bytes\n", f.name, f.size);
+```
+
+`user/lib/scone.h` has the rest. A negative result is an error, and `error_text(result)` puts it in words. There's no
+current folder, so paths start from the top. In Python, `from scone import *` gives `load_file`, `save_file(path, text)`,
+`append_file`, `list_files`, `file_exists`, `delete_file`, `move_file` and `make_folder`, which raise OSError.
+
+A program sends a message to `fat32` (`user/servers/fat32/`), which understands the format. It asks `disk`
+(`user/servers/disk.cpp`), which drives the SATA controller. scone only uses a disk whose label is `SCONE`, so on a real
+computer it leaves your other disks alone.
 
 ### Fonts
 
@@ -126,7 +159,7 @@ f-strings, slices, and lists, dicts, sets and tuples.
 Different from real Python:
 
 - Integers are 64-bit. Going past that raises OverflowError.
-- No `yield`, `with`, `async`, `:=`, `eval` or files. Classes can't inherit from built-in types like `list`.
+- No `yield`, `with`, `async`, `:=`, `eval` or `open`. Classes can't inherit from built-in types like `list`.
 - `map`, `zip`, `dict.keys()` and so on return lists.
 - Strings are ASCII. Other characters count as several and show as `?`.
 - Objects that refer to each other in a loop aren't freed until the program ends.
@@ -209,7 +242,8 @@ app.exec()
 
 ## Tests
 
-`make test` runs the language on Linux and compares its output with real Python's.
+`make test` runs the language on Linux and compares its output with real Python's. It also does thousands of random
+things to a FAT32 disk and checks every result.
 
 ## Credits
 

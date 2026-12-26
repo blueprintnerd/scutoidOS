@@ -3,7 +3,7 @@
 # Your programs need no changes here: programs/NAME.cpp, or a folder programs/NAME/
 # of .cpp files, is found automatically. The system's own are listed by hand, here
 # and in ../limine.conf.
-SYSTEM := init console ps2 serial shell python
+SYSTEM := init console ps2 serial disk fat32 shell python
 # A file you've only just created, with nothing in it, is left out.
 EMPTY := $(shell find programs -maxdepth 1 -name '*.cpp' -empty)
 $(foreach f,$(EMPTY),$(info Skipping user/$(f): it's empty))
@@ -19,6 +19,8 @@ init_SRC    := servers/init.cpp
 console_SRC := servers/console.cpp
 ps2_SRC     := servers/ps2.cpp
 serial_SRC  := servers/serial.cpp
+disk_SRC    := servers/disk.cpp
+fat32_SRC   := $(wildcard servers/fat32/*.cpp)
 shell_SRC   := $(wildcard shell/*.cpp commands/*.cpp)
 python_SRC  := $(wildcard python/*.cpp)
 
@@ -61,7 +63,7 @@ obj/klib.o: ../shared/klib.cpp
 obj/program_list.cpp: FORCE
 	@mkdir -p obj
 	@{ echo 'extern const char *const program_list[];'; \
-	  echo 'const char *const program_list[] = {$(patsubst %,"%"$(comma),$(YOURS)) nullptr};'; } > $@.new
+	  echo 'const char *const program_list[] = {$(patsubst %,"%"$(comma),$(filter-out _%,$(YOURS))) nullptr};'; } > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
 obj/program_list.o: obj/program_list.cpp
@@ -109,7 +111,15 @@ obj/test/klib.o: ../shared/klib.cpp
 obj/test/host: $(TEST_OBJ)
 	g++ $(TEST_FLAGS) $^ -o $@
 
-test: obj/test/host
+# Random operations on a FAT32 disk, compared with what should have happened.
+obj/test/fat32: tests/fat32.cpp servers/fat32/fat32.cpp servers/fat32/fat32.h ../shared/abi.h obj/test/klib.o
+	g++ $(TEST_FLAGS) $(filter %.cpp %.o,$^) -o $@
+
+obj/test/mkdisk: ../tools/mkdisk.cpp
+	@mkdir -p obj/test
+	g++ -std=gnu++20 -O1 -Wall -Wextra $< -o $@
+
+test: obj/test/host obj/test/fat32 obj/test/mkdisk
 	sh tests/run.sh
 
 -include $(shell find obj -name '*.d' 2>/dev/null)

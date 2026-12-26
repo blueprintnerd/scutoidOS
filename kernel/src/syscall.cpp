@@ -92,6 +92,7 @@ struct Shared {
     uint64_t phys, pages;
     int maps;
     int allowed;            // the one process, besides the creator, that may map it
+    bool pinned;            // hardware knows where it is
 };
 constexpr int MAX_SHARED = 32;
 Shared shared[MAX_SHARED];
@@ -124,7 +125,12 @@ int64_t map_shared(Shared *s, uint64_t *address) {
 
 void drop(Mapping *m) {
     Shared *s = find_shared(m->id);
-    if (--s->maps == 0) { pmm_free(s->phys, s->pages); s->id = 0; }
+    if (--s->maps == 0) {
+        // If a driver crashes, its hardware may not have finished writing. Giving that
+        // memory to someone else could wreck anything, so lose a little instead.
+        if (!s->pinned) pmm_free(s->phys, s->pages);
+        s->id = 0;
+    }
     m->pid = 0;
 }
 
@@ -135,7 +141,7 @@ int64_t shared_create(uint64_t length, uint64_t user_address) {
     if (!s) return E_NO_MEMORY;
     uint64_t pages = (length + PAGE - 1) / PAGE, phys = pmm_alloc(pages);
     if (!phys) return E_NO_MEMORY;
-    *s = {next_shared_id++, phys, pages, 0, 0};
+    *s = {next_shared_id++, phys, pages, 0, 0, false};
     uint64_t address;
     int64_t r = map_shared(s, &address);
     if (r < 0) { pmm_free(phys, pages); s->id = 0; return r; }
@@ -179,18 +185,20 @@ int64_t grant(int64_t pid, uint64_t what, uint64_t a, uint64_t b) {
         t->phys_base = a;
         t->phys_length = b;
         break;
+    case GRANT_DMA: t->dma = true; break;
     default: return E_INVALID;
     }
     if (t != current) t->driver = true;
     return 0;
 }
 
-int64_t map_physical(uint64_t base, uint64_t length) {
+int64_t map_physical(uint64_t base, uint64_t length, uint64_t kind) {
     if (base % PAGE || !length || base < current->phys_base || length > current->phys_length
         || base - current->phys_base > current->phys_length - length) return E_DENIED;
     uint64_t address = current->next_shared, pages = (length + PAGE - 1) / PAGE;
     for (uint64_t i = 0; i < pages; i++)
-        if (!vmm_map(current->space, address + i * PAGE, base + i * PAGE, MAP_WRITE | MAP_COMBINE | MAP_BORROWED)) return E_NO_MEMORY;
+        if (!vmm_map(current->space, address + i * PAGE, base + i * PAGE,
+                     MAP_WRITE | MAP_BORROWED | (kind == MAP_REGISTERS ? MAP_UNCACHED : MAP_COMBINE))) return E_NO_MEMORY;
     current->next_shared += (pages + 1) * PAGE;
     return static_cast<int64_t>(address);
 }
@@ -247,7 +255,7 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
             }
         return 0;
     case SYS_GRANT: return grant(pid, b, c, d);
-    case SYS_MAP_PHYS: return map_physical(a, b);
+    case SYS_MAP_PHYS: return map_physical(a, b, c);
     case SYS_SHM_CREATE: return shared_create(a, b);
     case SYS_SHM_SHARE: {
         Shared *s = find_shared(pid);
@@ -258,7 +266,8 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
     case SYS_SHM_MAP: {
         Shared *s = find_shared(pid);
         if (!s || s->allowed != current->pid) return E_DENIED;
-        uint64_t address;
+        uint64_t address, length = s->pages * PAGE;
+        if (b && !copy_out(b, &length, sizeof length)) return E_INVALID;
         int64_t r = map_shared(s, &address);
         return r < 0 ? r : static_cast<int64_t>(address);
     }
@@ -296,6 +305,16 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
         }
         return static_cast<int64_t>(n);
     }
+    case SYS_PHYSICAL:
+        if (!current->dma) return E_DENIED;
+        for (Mapping &m : mappings) {
+            if (m.pid != current->pid || a < m.address) continue;
+            Shared *s = find_shared(m.id);
+            if (a - m.address >= s->pages * PAGE) continue;
+            s->pinned = true;
+            return static_cast<int64_t>(s->phys + (a - m.address));
+        }
+        return E_INVALID;
     default: return E_INVALID;
     }
 }

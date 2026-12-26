@@ -36,6 +36,7 @@ struct Task {
     int port_ranges;
     uint32_t irqs;
     uint64_t phys_base, phys_length;
+    bool dma;                   // may learn physical addresses
     Message message;            // on its way out, or just arrived
     alignas(16) uint8_t fpu[512];
 };

@@ -52,6 +52,33 @@ long readline(const char *prompt, char *buf, size_t cap, History *, void (*)(cha
     return static_cast<long>(n);
 }
 
+// Files, for tests/scone/files.py: just enough to see that Python's side works.
+#include <map>
+static std::map<std::string, std::string> files;
+char *load_file(const char *path, size_t *size, int64_t *error) {
+    if (!files.count(path)) { *error = -7; return nullptr; }
+    std::string &s = files[path];
+    auto *data = static_cast<char *>(kmalloc(s.size() + 1));
+    memcpy(data, s.c_str(), s.size() + 1);
+    *size = s.size();
+    return data;
+}
+int64_t save_file(const char *path, const void *data, size_t n) { files[path].assign(static_cast<const char *>(data), n); return 0; }
+int64_t write_file(const char *path, const void *data, size_t n, int64_t) { files[path].append(static_cast<const char *>(data), n); return 0; }
+bool next_file(const char *, FileInfo *f) {
+    auto i = files.begin();
+    for (int64_t k = f->position; k && i != files.end(); k--) ++i;
+    if (i == files.end()) return false;
+    f->position++;
+    snprintf(f->name, sizeof f->name, "%s", i->first.c_str() + 1);
+    return true;
+}
+int64_t file_info(const char *path, FileInfo *) { return files.count(path) ? 0 : -7; }
+int64_t delete_file(const char *path) { return files.erase(path) ? 0 : -7; }
+int64_t move_file(const char *a, const char *b) { files[b] = files[a]; files.erase(a); return 0; }
+int64_t make_folder(const char *) { return -8; }
+const char *error_text(int64_t e) { return e == -7 ? "not found" : "already exists"; }
+
 static bool active;
 bool gfx_begin() { return active = true; }
 void gfx_end() { active = false; }

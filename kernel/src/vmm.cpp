@@ -3,7 +3,7 @@
 
 namespace {
 
-constexpr uint64_t PRESENT = 1, WRITE = 2, USER = 4, WRITE_THROUGH = 8, PAT = 1 << 7, BORROWED = 1 << 9;
+constexpr uint64_t PRESENT = 1, WRITE = 2, USER = 4, WRITE_THROUGH = 8, CACHE_DISABLE = 16, PAT = 1 << 7, BORROWED = 1 << 9;
 constexpr uint64_t NO_EXECUTE = 1ull << 63, ADDRESS = 0x000FFFFFFFFFF000;
 
 AddressSpace kernel_space;
@@ -83,6 +83,7 @@ bool vmm_map(AddressSpace as, uint64_t virt, uint64_t phys, uint64_t flags) {
     if (flags & MAP_WRITE) v |= WRITE;
     if (!(flags & MAP_EXECUTE) && have_nx) v |= NO_EXECUTE;
     if (flags & MAP_COMBINE) v |= PAT | WRITE_THROUGH;      // the slot Limine sets to write-combining
+    if (flags & MAP_UNCACHED) v |= CACHE_DISABLE | WRITE_THROUGH;
     if (flags & MAP_BORROWED) v |= BORROWED;
     *e = v;
     return true;

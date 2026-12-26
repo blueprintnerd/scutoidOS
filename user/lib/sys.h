@@ -35,6 +35,9 @@ int64_t sys_spawn(const char *name, int argc, const char *const *argv);
 // The pid of a service such as "console", waiting for it to start if need be.
 int64_t find_service(const char *name);
 
+// The same without waiting: 0 if it isn't running.
+int64_t lookup_service(const char *name);
+
 // Calls or sends to a service by name. If it has crashed, waits for init to
 // restart it and tries again.
 struct Service {

@@ -28,13 +28,18 @@ int64_t sys_spawn(const char *name, int argc, const char *const *argv) {
     return syscall(SYS_SPAWN, as_arg(name), as_arg(args), n);
 }
 
+int64_t lookup_service(const char *name) {
+    Message m;
+    m.type = MSG_LOOKUP;
+    m.size = static_cast<int32_t>(strlen(name)) + 1;
+    memcpy(m.data, name, static_cast<size_t>(m.size));
+    return sys_call(INIT_PID, &m) == 0 ? m.a[0] : 0;
+}
+
 int64_t find_service(const char *name) {
     for (;;) {
+        if (int64_t pid = lookup_service(name)) return pid;
         Message m;
-        m.type = MSG_LOOKUP;
-        m.size = static_cast<int32_t>(strlen(name)) + 1;
-        memcpy(m.data, name, static_cast<size_t>(m.size));
-        if (sys_call(INIT_PID, &m) == 0 && m.a[0]) return m.a[0];
         sys_recv(INIT_PID, &m, 10);         // it never sends, so this is a short sleep
     }
 }

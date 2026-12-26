@@ -19,8 +19,8 @@ COLORS = {
 }
 
 DESKTOP = 0x1B2B3A
-WINDOW = 0xECEFF4
-TITLE = 0x3B6EA5
+WINDOW = 0x1E2430
+TITLE = 0x000000
 TITLE_IDLE = 0x7A8796
 TEXT = 0x20242C
 FAINT = 0x8A93A0
@@ -29,12 +29,11 @@ BUTTON = 0xFFFFFF
 BUTTON_DOWN = 0xC5D3E6
 FOCUS = 0x3B6EA5
 TITLE_HEIGHT = 26
-RADIUS = 6              # how round the corners are; 0 is square
+RADIUS = 6            
 WINDOW_RADIUS = 8
 
 
 def color(c):
-    "Turn a QColor, a name, '#rrggbb' or 0xRRGGBB into a number."
     if isinstance(c, QColor):
         return c.value
     if isinstance(c, str):

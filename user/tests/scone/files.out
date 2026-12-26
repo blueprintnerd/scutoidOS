@@ -1,0 +1,8 @@
+['one', 'two', ''] ['a.txt'] True False
+['b']
+OSError /b: not found
+OSError /b: not found
+OSError /x: already exists
+TypeError only text can go in a file, not int: use str()
+TypeError expected a path, not int
+ValueError a path can't have '\0' in it

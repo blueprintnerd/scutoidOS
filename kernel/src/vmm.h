@@ -11,6 +11,7 @@ enum MapFlags : uint64_t {
     MAP_WRITE = 1ull << 1,
     MAP_EXECUTE = 1ull << 8,        // turned into the absence of the no-execute bit
     MAP_COMBINE = 1ull << 9,        // write-combining, for the framebuffer
+    MAP_UNCACHED = 1ull << 11,      // for hardware registers
     MAP_BORROWED = 1ull << 10,      // the page isn't ours: don't free it with the address space
 };
 

@@ -19,13 +19,14 @@ enum Syscall : uint64_t {
     SYS_KILL,           // (pid)                        children only, except for init
     SYS_WAIT,           // (Exit *) -> pid of a child that has ended, or 0
     SYS_GRANT,          // (pid, Grant, a, b)           init only
-    SYS_MAP_PHYS,       // (address, length) -> pointer needs GRANT_MEMORY
+    SYS_MAP_PHYS,       // (address, length, MapKind) -> pointer    needs GRANT_MEMORY
     SYS_SHM_CREATE,     // (length, void **) -> id
     SYS_SHM_SHARE,      // (id, pid)                    let one other process map it
-    SYS_SHM_MAP,        // (id) -> pointer
+    SYS_SHM_MAP,        // (id, uint64_t *length) -> pointer    length can be null
     SYS_SHM_UNMAP,      // (pointer)
     SYS_INFO,           // (SystemInfo *)
     SYS_TASKS,          // (TaskInfo *, max) -> how many
+    SYS_PHYSICAL,       // (pointer) -> where shared memory really is     needs GRANT_DMA
 };
 
 enum : int64_t { ANYONE = -1, FOREVER = -1 };
@@ -38,6 +39,18 @@ enum Error : int64_t {
     E_INVALID = -4,
     E_NO_MEMORY = -5,
     E_BUSY = -6,        // reply: they weren't waiting for us
+
+    // from the fat32 server. error_text() has these in words.
+    E_NOT_FOUND = -7,
+    E_EXISTS = -8,
+    E_IS_FOLDER = -9,
+    E_NOT_FOLDER = -10,
+    E_NOT_EMPTY = -11,
+    E_BAD_NAME = -12,
+    E_FULL = -13,
+    E_TOO_BIG = -14,
+    E_NO_DISK = -15,
+    E_DISK = -16,       // the disk failed, or what's on it makes no sense
 };
 
 // Notifications are bits, so they can't pile up and sending one can't block.
@@ -53,6 +66,14 @@ enum Grant : uint64_t {
     GRANT_PORTS,        // (first, last) I/O ports
     GRANT_IRQ,          // (line) be notified of a hardware interrupt
     GRANT_MEMORY,       // (address, length) physical memory
+    // Learn physical addresses, to give to hardware that uses memory by itself.
+    // Such hardware can reach all of memory, so its driver has to be trusted.
+    GRANT_DMA,
+};
+
+enum MapKind : uint64_t {
+    MAP_PICTURE,        // writes may be combined and reordered: fast, for the framebuffer
+    MAP_REGISTERS,      // every read and write happens, in order
 };
 
 struct Message {
@@ -125,4 +146,21 @@ enum MessageType : int32_t {
     MSG_MOUSE,          // a[0], a[1]: movement; a[2]: buttons
     MSG_SERIAL_READY,   // the serial driver wants text. Answered, when there is some, with:
     MSG_SERIAL_TEXT,    // data: text
+
+    // to fat32. All of them -> a[0]: an Error if negative. data: the path.
+    MSG_FILE_INFO,      // -> a[1]: size, a[2]: is it a folder?, a[3]: when modified; data: name
+    MSG_FILE_NEXT,      // a[0]: position, from 0 -> the same, and a[0]: 1, or 0 at the end; a[4]: next position
+    MSG_FILE_READ,      // a[0]: shared memory id, a[1]: offset, a[2]: length -> a[0]: how much there was
+    MSG_FILE_WRITE,     // the same, and a[3]: empty it first?   offset -1 is the end
+    MSG_FILE_DELETE,
+    MSG_FILE_MOVE,      // data: both paths
+    MSG_FOLDER_MAKE,
+    MSG_FILE_SPACE,     // -> a[1]: bytes in total, a[2]: free
+
+    // to disk, from fat32. a[0]: which disk -> a[0]: 0 or an Error
+    MSG_DISK_OPEN,      // -> a[0]: id of the shared memory that data goes through
+    MSG_DISK_SIZE,      // -> a[0]: sectors
+    MSG_DISK_READ,      // a[1]: first sector, a[2]: how many
+    MSG_DISK_WRITE,
+    MSG_DISK_FLUSH,
 };

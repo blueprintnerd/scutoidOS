@@ -17,6 +17,16 @@ static inline void outw(uint16_t port, uint16_t value) {
     __asm__ volatile ("out %%ax, %%dx" : : "a"(value), "d"(port));
 }
 
+static inline uint32_t inl(uint16_t port) {
+    uint32_t result;
+    __asm__ volatile ("in %%dx, %%eax" : "=a"(result) : "d"(port));
+    return result;
+}
+
+static inline void outl(uint16_t port, uint32_t value) {
+    __asm__ volatile ("out %%eax, %%dx" : : "a"(value), "d"(port));
+}
+
 // Old hardware needs a tiny pause between some port writes.
 static inline void io_wait() { outb(0x80, 0); }
 

@@ -17,4 +17,7 @@ for t in tests/scone/*.py; do
     timeout 30 ./obj/test/host "$t" < /dev/null > obj/test/got 2>&1
     check "${t%.py}.out" obj/test/got "$t"
 done
+./obj/test/mkdisk obj/test/disk.img 40
+./obj/test/fat32 obj/test/disk.img 2000 || failed=1
+rm -f obj/test/disk.img
 exit $failed

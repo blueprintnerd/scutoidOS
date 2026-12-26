@@ -1,6 +1,8 @@
 // A window that starts other programs: directory.py in C++.
 // Everything it uses is in user/lib/ui.h and user/lib/scone.h.
 #include "ui.h"
+#include "scone.h"
+
 
 //TODO: Make the apps show in the dock
 
@@ -17,7 +19,8 @@ static const App apps[] = {
     {"example", "Demo", 0x8CC265, true},
     {"ps", "Task View", 0xE5C07B, true},
     {"componentmall", "Components", 0x0000FF, false},
-    {"help", "Commands", 0x0000ff, true}
+    {"help", "Commands", 0x0000ff, true},
+    {"calculator", "UltraCalc", 0xD9D9D9, true}
 
 };
 
@@ -32,12 +35,11 @@ static bool app_button(const App &app) {
 }
 //REMINDER: Implementing the dock
 static void app_dock() {
-    int window_width = gfx_width();
-    int window_height = gfx_height();
     //ClipE2E
     gfx_clip(0, 0, gfx_width(), gfx_height());
     int dock_loc_h = gfx_height() - 32;
     gfx_rect(0, dock_loc_h, gfx_width(), 32, 0, 0xD9D9D9);
+    //NOTES: from now on treat the dockloch as the window height so nothing overwrites it
 
     int64_t now = unix_time();
     if (now) {
@@ -54,7 +56,9 @@ int main(int, char **) {
     theme.text = 0xD7DAE0;
     theme.title = 0x0B3B36;
 
-    Window w = {.title = "Launcher", .width = 380};
+    int nheight = gfx_height() - 32;
+
+    Window w = {.title = "Launcher", .width = gfx_width(), .height = nheight};
     char command[64] = "";
 
     while (ui_frame(&w)) {

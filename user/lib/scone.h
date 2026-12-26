@@ -67,12 +67,48 @@ void kfree(void *p);
 size_t heap_total();
 size_t heap_used();
 
+// ---- files ----
+// On the disk in disk.img. Paths look like "/photos/cat.png". These return a
+// negative number if something goes wrong, and error_text() says what in words.
+
+constexpr int64_t FILE_END = -1;    // as an offset: the end of the file
+// Replaces everything in a file. Makes the file if need be.
+int64_t save_file(const char *path, const void *data, size_t size);
+// Reads a whole file, with a '\0' added at the end. kfree() it afterwards.
+char *load_file(const char *path, size_t *size = nullptr, int64_t *error = nullptr);
+// Part of a file. Returns how many bytes there were: fewer than `size` at the end.
+int64_t read_file(const char *path, void *data, size_t size, int64_t offset = 0);
+// Writes over part of a file, or adds to it with FILE_END. Makes the file if need be.
+int64_t write_file(const char *path, const void *data, size_t size, int64_t offset);
+int64_t delete_file(const char *path);          // or an empty folder
+int64_t move_file(const char *from, const char *to);
+int64_t make_folder(const char *path);
+
+struct FileInfo {
+    char name[256];
+    uint64_t size;
+    bool folder;
+    int64_t modified;               // like unix_time()
+    int64_t position, error;        // for next_file()
+};
+int64_t file_info(const char *path, FileInfo *f);
+// Goes through a folder:  FileInfo f = {}; while (next_file("/", &f)) print(f.name);
+// f.error says whether it stopped because something went wrong.
+bool next_file(const char *folder, FileInfo *f);
+int64_t disk_space(uint64_t *total, uint64_t *available);
+const char *error_text(int64_t error);
+
 // ---- other programs ----
+//REMINDER: the app hiding logic is put here
 // Run a program and wait for it to end. False if it couldn't start or crashed.
 bool run_program(const char *name, int argc, const char *const *argv);
 // The same for anything you could type at the prompt: run("paint"), run("echo hi").
 // With `pause`, waits for a key afterwards, so a window doesn't cover up the text.
 bool run(const char *line, bool pause = false);
+// Was this program started by that one? For an app only one other app may open:
+//     if (!started_by("launcher")) return 1;
+// The opener must use run_program(). With run(), the starter is "shell".
+bool started_by(const char *name);
 
 // ---- graphics ----
 // Drawing goes to memory shared with the console server; gfx_flush() asks it to
