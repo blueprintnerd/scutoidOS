@@ -140,6 +140,7 @@ int main(int, char **) {
         if (entered[0]) ksnprintf(hello, sizeof hello, "Hello, %s!", entered);
         side_text(hello);
 
+        // TODO: Replace these meh fonts
         heading("Labels");
         ui_row(3);
         ui_label("Roboto");
@@ -149,7 +150,7 @@ int main(int, char **) {
         ui_label("Roboto Mono");
         gfx_font(FONT_SANS);
 
-        heading("Restyle the whole mall");
+        heading("Change the theme");
         ui_row(3);
         ui_checkbox("Dark", &dark);
         ui_slider(&radius, 0, 15);

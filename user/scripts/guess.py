@@ -1,4 +1,4 @@
-# Input and output: a guessing game.
+
 import random
 
 secret = random.randint(1, 100)

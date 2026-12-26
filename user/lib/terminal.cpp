@@ -73,7 +73,6 @@ bool check_interrupt() {
     return interrupt_requested;
 }
 
-// ---- time ----
 
 uint64_t uptime_ms() { return sys_info().uptime_ms; }
 
@@ -96,6 +95,7 @@ static const char *fault_text(const Exit &e) {
     case 0: return "divided by zero";
     case 6: return "ran an invalid instruction";
     case 13: return "did something only the kernel or a driver may do";
+    // TODO: implement a real panic screen
     case 14: return "used memory it doesn't own";
     default: return "crashed";
     }
@@ -136,7 +136,7 @@ bool run(const char *line, bool pause) {
     const char *argv[] = {"shell", "-c", line};
     bool ok = run_and_wait("shell", 3, argv);
     if (pause) {
-        print("\x1b[90m[press any key to go back]\x1b[0m\n");
+        print("\x1b[90m[press any key to return]\x1b[0m\n");
         read_key();
     }
     gfx_resume();

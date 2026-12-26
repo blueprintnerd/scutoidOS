@@ -3,7 +3,7 @@
 
 COMMAND(help, "list the commands") {
     const Command *last = nullptr;
-    // Print in alphabetical order: repeatedly find the next name after `last`.
+    
     for (;;) {
         const Command *next = nullptr;
         for (const Command *c = commands_start; c < commands_end; c++)
@@ -17,12 +17,8 @@ COMMAND(help, "list the commands") {
         for (const char *const *p = program_list; *p; p++) kprintf(" \x1b[93m%s\x1b[0m", *p);
         print("\n");
     }
-    print("Python scripts (type the name to run one):\n ");
-    for (const Script *s = scripts_start; s < scripts_end; s++) kprintf(" \x1b[95m%s\x1b[0m", s->name);
-    print("\n");
 }
-
-COMMAND(clear, "clear the screen") { console_clear(); }
+COMMAND(cls, "clear the screen") { console_clear(); }
 
 COMMAND(echo, "print its arguments") {
     for (int i = 1; i < argc; i++) kprintf("%s%s", i > 1 ? " " : "", argv[i]);
@@ -34,10 +30,6 @@ COMMAND(mem, "show memory use") {
     kprintf("%lu KiB used of %lu KiB\n", (i.memory_total - i.memory_free) / 1024, i.memory_total / 1024);
 }
 
-COMMAND(uptime, "show how long scone has been running") {
-    uint64_t s = uptime_ms() / 1000;
-    kprintf("%lu:%02lu:%02lu\n", s / 3600, s / 60 % 60, s % 60);
-}
 
 COMMAND(ps, "list the running processes") {
     static TaskInfo t[64];
@@ -58,13 +50,13 @@ static bool ask_init(int type, const char *name = "") {
     return sys_call(INIT_PID, &m) == 0 && m.a[0];
 }
 
-COMMAND(restart, "stop a server and start it again: console, ps2, serial or shell") {
+COMMAND(restart, "stop a service and start it again: console, ps2, serial or shell") {
     if (argc < 2) { print("usage: restart NAME\n"); return; }
     if (!ask_init(MSG_RESTART, argv[1])) { kprintf("restart: no server called '%s'\n", argv[1]); return; }
     kprintf("%s is now pid %ld\n", argv[1], find_service(argv[1]));
 }
 
-COMMAND(crash, "misbehave on purpose, to show that only this process dies") {
+COMMAND(crash, "cause a program to crash") {
     const char *how = argc > 1 ? argv[1] : "memory";
     if (!strcmp(how, "memory")) { volatile uint64_t bad = 8; *reinterpret_cast<volatile int *>(bad) = 1; }
     else if (!strcmp(how, "kernel")) *reinterpret_cast<volatile int *>(0xffffffff80000000) = 1;
@@ -76,7 +68,7 @@ COMMAND(crash, "misbehave on purpose, to show that only this process dies") {
 
 COMMAND(reboot, "restart the machine") { ask_init(MSG_REBOOT); }
 
-COMMAND(shutdown, "power off (QEMU only)") {
+COMMAND(shutdown, "power off") {
     ask_init(MSG_SHUTDOWN);
     print("Couldn't power off. It's safe to switch the machine off yourself.\n");
 }
