@@ -10,6 +10,8 @@
 #
 # Tab moves between widgets, Enter or Space presses a button, Esc closes a window.
 
+# It looks like the Scutoid brand kit says, in its light theme.
+
 import fb
 import time
 
@@ -18,15 +20,18 @@ COLORS = {
     "yellow": 0xE5C07B, "orange": 0xD18F52, "purple": 0xC162DE, "cyan": 0x42B3C2, "gray": 0x808080,
 }
 
-WINDOW = 0x1E2430
-TITLE = 0x000000
-TEXT = 0x20242C
-FAINT = 0x8A93A0
-BORDER = 0x9AA5B4
-BUTTON = 0xFFFFFF
-BUTTON_DOWN = 0xC5D3E6
-FOCUS = 0x3B6EA5
-RADIUS = 6            
+WINDOW = 0xFFFFFF
+TITLE = 0xD3AC69        # while it's the window in use
+TEXT = 0x15201D
+FAINT = 0x435550
+BORDER = 0x64756F       # of text boxes and checkboxes
+FIELD = 0xFFFFFF        # and their insides
+BUTTON = 0xD3DFDB
+BUTTON_DOWN = 0xCCD8D4
+ACCENT = 0x0B3B36       # what's checked
+ACCENT_TEXT = 0xFFFFFF
+FOCUS = 0x0F766E        # around what the keyboard works on
+RADIUS = 4
 
 
 def color(c):
@@ -131,6 +136,10 @@ class QPainter:
         fb.rect(x, y, w, h, line, radius)
         fb.rect(x + thick, y + thick, w - 2 * thick, h - 2 * thick, fill, radius - thick)
 
+    def _ring(self, x, y, w, h, radius):
+        "Shows that the keyboard works on this, two pixels away from it."
+        self._box(x - 4, y - 4, w + 8, h + 8, radius + 4, WINDOW, FOCUS, 2)
+
     def drawEllipse(self, x, y, w, h):
         if self.brush is not None:
             fb.ellipse(self.ox + x, self.oy + y, w, h, self.brush)
@@ -150,8 +159,35 @@ class QPainter:
         if self.pen is not None:
             fb.text(self.ox + x, self.oy + y, text, self.pen, scale)
 
+    def drawPixmap(self, x, y, *rest):
+        "drawPixmap(x, y, pixmap) or drawPixmap(x, y, w, h, pixmap)"
+        pixmap = rest[-1]
+        w, h = rest[:2] if len(rest) == 3 else (pixmap.width(), pixmap.height())
+        fb.image(self.ox + x, self.oy + y, pixmap._name, w, h)
+
     def end(self):
         pass
+
+
+class QPixmap:
+    "A picture from the app's folder (\"cat.png\") or the disk (\"/cat.png\"). OSError if it can't be loaded."
+
+    def __init__(self, name):
+        self._name = name
+        self._w, self._h = fb.image_size(name)
+
+    def width(self): return self._w
+    def height(self): return self._h
+    def isNull(self): return False
+
+    def scaled(self, w, h):
+        p = QPixmap(self._name)
+        p._w = max(1, int(w))
+        p._h = max(1, int(h))
+        return p
+
+    def scaledToWidth(self, w): return self.scaled(w, round(self._h * w / self._w))
+    def scaledToHeight(self, h): return self.scaled(round(self._w * h / self._h), h)
 
 
 class QWidget:
@@ -270,7 +306,7 @@ class QWidget:
         self._visible = True
         if self._parent is None:
             w, h = self.sizeHint()
-            w = max(w, fb.text_width(self._title) + 70)       # room for the title and its buttons
+            w = max(w, fb.text_width(self._title) + 180)      # room for the title and its buttons
             if self._w < w or self._h < h:
                 self.resize(max(w, self._w), max(h, self._h))
             QApplication.current._add_window(self)
@@ -346,11 +382,20 @@ class QLabel(QWidget):
         self._text = str(text)
         self._color = TEXT
         self._scale = 1
+        self._pixmap = None
 
     def text(self): return self._text
 
     def setText(self, text):
         self._text = str(text)
+        self._pixmap = None
+        self.update()
+
+    def pixmap(self): return self._pixmap
+
+    def setPixmap(self, pixmap):
+        "Shows a picture instead of text."
+        self._pixmap = pixmap
         self.update()
 
     def setNum(self, n): self.setText(str(n))
@@ -365,11 +410,16 @@ class QLabel(QWidget):
         self.update()
 
     def sizeHint(self):
+        if self._pixmap:
+            return max(self._pixmap.width(), self._min[0]), max(self._pixmap.height(), self._min[1])
         lines = self._text.split("\n")
         w = fb.text_width(self._text, self._scale)
         return max(w, self._min[0]), max(len(lines) * 16 * self._scale + 4, self._min[1])
 
     def paintEvent(self, event):
+        if self._pixmap:
+            QPainter(self).drawPixmap(0, 0, self._pixmap)
+            return
         x, y = self.origin()
         fb.text(x, y + 2, self._text, self._color, self._scale)
 
@@ -395,15 +445,25 @@ class QPushButton(QWidget):
             self.clicked.emit()
 
     def sizeHint(self):
-        return max(fb.text_width(self._text) + 32, self._min[0]), max(30, self._min[1])
+        fb.font(fb.FONT_BOLD)
+        w = fb.text_width(self._text) + 32
+        fb.font(fb.FONT_SANS)
+        return max(w, self._min[0]), max(40, self._min[1])
 
     def paintEvent(self, event):
         p = QPainter(self)
-        focus = self.hasFocus()
-        p._box(0, 0, self._w, self._h, RADIUS, BUTTON_DOWN if self._down else BUTTON,
-               FOCUS if focus else BORDER, 2 if focus else 1)
+        if self.hasFocus() and QApplication.current._keyboard:
+            fb.clip()                       # the ring is outside the button
+            p._ring(0, 0, self._w, self._h, RADIUS)
+        if self._enabled:
+            fill = BUTTON_DOWN if self._down else BUTTON
+            p._box(0, 0, self._w, self._h, RADIUS, fill, BORDER if self._down else fill)
+        else:
+            p._box(0, 0, self._w, self._h, RADIUS, WINDOW, BUTTON_DOWN)
+        fb.font(fb.FONT_BOLD)
         p.setPen(TEXT if self._enabled else FAINT)
         p.drawText((self._w - fb.text_width(self._text)) // 2, (self._h - 16) // 2, self._text)
+        fb.font(fb.FONT_SANS)
 
     def mousePressEvent(self, event):
         self._down = self._enabled
@@ -439,15 +499,20 @@ class QCheckBox(QWidget):
             self.update()
             self.toggled.emit(on)
 
-    def sizeHint(self): return fb.text_width(self._text) + 26, 22
+    def sizeHint(self): return fb.text_width(self._text) + 32, 28
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p._box(1, 3, 16, 16, RADIUS // 2, BUTTON, FOCUS if self.hasFocus() else BORDER)
+        if self.hasFocus() and QApplication.current._keyboard:
+            fb.clip()
+            p._ring(0, 4, 20, 20, RADIUS // 2)
         if self._checked:
-            fb.rect(p.ox + 5, p.oy + 7, 8, 8, FOCUS, RADIUS // 4)
+            p._box(0, 4, 20, 20, RADIUS // 2, ACCENT, ACCENT)
+            fb.symbol(p.ox + 2, p.oy + 6, "check", 16, ACCENT_TEXT)
+        else:
+            p._box(0, 4, 20, 20, RADIUS // 2, FIELD, BORDER)
         p.setPen(TEXT)
-        p.drawText(24, 3, self._text)
+        p.drawText(30, 6, self._text)
 
     def mousePressEvent(self, event): self.setChecked(not self._checked)
 
@@ -482,30 +547,31 @@ class QLineEdit(QWidget):
         self._hint = text
         self.update()
 
-    def sizeHint(self): return max(200, self._min[0]), max(28, self._min[1])
+    def sizeHint(self): return max(200, self._min[0]), max(40, self._min[1])
 
     def _first(self):
         "The first visible character, when the text is too long to fit."
         i = 0
-        while i < self._at_char and fb.text_width(self._text[i:self._at_char]) > self._w - 14:
+        while i < self._at_char and fb.text_width(self._text[i:self._at_char]) > self._w - 24:
             i += 1
         return i
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p._box(0, 0, self._w, self._h, RADIUS, BUTTON, FOCUS if self.hasFocus() else BORDER)
+        focus = self.hasFocus()
+        p._box(0, 0, self._w, self._h, RADIUS, FIELD, FOCUS if focus else BORDER, 2 if focus else 1)
         y = (self._h - 16) // 2
         p.setPen(TEXT if self._text else FAINT)
         first = self._first()
-        p.drawText(6, y, (self._text or self._hint)[first:])
-        if self.hasFocus():
-            p.fillRect(6 + fb.text_width(self._text[first:self._at_char]), y, 2, 16, FOCUS)
+        p.drawText(12, y, (self._text or self._hint)[first:])
+        if focus:
+            p.fillRect(12 + fb.text_width(self._text[first:self._at_char]), y, 2, 16, FOCUS)
 
     def mousePressEvent(self, event):
         # Go to the gap between letters nearest the mouse.
         first = self._first()
         i = first
-        while i < len(self._text) and fb.text_width(self._text[first:i + 1]) - 4 < event.x() - 6:
+        while i < len(self._text) and fb.text_width(self._text[first:i + 1]) - 4 < event.x() - 12:
             i += 1
         self._at_char = i
         self.update()
@@ -545,7 +611,7 @@ class QBoxLayout:
     def __init__(self, parent=None):
         self._items = []            # widgets, layouts, or None for a stretch
         self._spacing = 8
-        self._margins = (12, 12, 12, 12)
+        self._margins = (24, 24, 24, 24)
         self._widget = None
         if parent is not None:
             parent.setLayout(self)
@@ -678,6 +744,7 @@ class QApplication:
         self._timers = []
         self._grab = None           # the widget the mouse was pressed on
         self._buttons = 0
+        self._keyboard = True       # it was used last, rather than the mouse
         self._running = False
 
     def exec(self):
@@ -764,6 +831,8 @@ class QApplication:
         released = self._buttons & ~buttons
         self._buttons = buttons
         if pressed:
+            self._keyboard = False
+            w.update()
             target, tx, ty = w._at(x, y)
             if target._enabled:
                 if target.focusable:
@@ -781,6 +850,8 @@ class QApplication:
             self._grab = None
 
     def _key(self, w, key):
+        self._keyboard = True
+        w.update()
         if key == "esc":
             w.close()
         elif key == "tab":

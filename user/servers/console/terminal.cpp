@@ -9,25 +9,24 @@ Terminal *const main_terminal = &terminals[0];
 
 namespace {
 
-constexpr uint32_t BACKGROUND = 0x11131a;
+// The brand kit's dark theme. It has no blue or purple, so those are its greys and pale teal.
+constexpr uint32_t BACKGROUND = 0x0d1513;
 constexpr uint32_t palette[16] = {
-    0x3b4048, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xd7dae0,
-    0x6b717d, 0xff8a93, 0xb5e890, 0xffd98f, 0x82c4ff, 0xe08cf5, 0x74d7e4, 0xffffff,
+    0x2f413b, 0xff9d91, 0x63bfb3, 0xe8b85f, 0xa9b8b3, 0xb9d6d0, 0x74cabf, 0xedf3f1,
+    0x7f918b, 0xff9d91, 0x74cabf, 0xe8b85f, 0xa9b8b3, 0xb9d6d0, 0x83d2c7, 0xffffff,
 };
 constexpr uint16_t BLANK = ' ' | 7 << 8;
 
-// Each character's space, before scaling. Roboto Mono at 15 pixels is 9 wide.
-constexpr int CELL_W = 9, CELL_H = 19, FONT_SIZE = 15, BASELINE = 15;
-constexpr int MARGIN = 6;               // around the text, in a window
-
-int margin(const Terminal *t) { return t == main_terminal ? 0 : MARGIN; }
+// Each character's space, before scaling. JetBrains Mono at 13 pixels is 7.8 wide.
+constexpr int CELL_W = 8, CELL_H = 21, FONT_SIZE = 13, BASELINE = 15;
+constexpr int MARGIN = 16;              // around the text
 
 void draw_cell(Terminal *t, int col, int row, uint16_t cell) {
     uint32_t fg = palette[(cell >> 8) & 15], bg = BACKGROUND;
     if (cell & 0x1000) { uint32_t c = fg; fg = bg; bg = c; }
     int scale = t->scale, w = CELL_W * scale, h = CELL_H * scale, stride = t->window->w;
     const Glyph *g = font_glyph(FONT_MONO, FONT_SIZE * scale, static_cast<char>(cell & 255));
-    uint32_t *line = t->window->pixels + (margin(t) + row * h) * stride + margin(t) + col * w;
+    uint32_t *line = t->window->pixels + (MARGIN + row * h) * stride + MARGIN + col * w;
     for (int y = 0; y < h; y++, line += stride) {
         int gy = y - BASELINE * scale - g->y;
         const uint8_t *alpha = gy >= 0 && gy < g->height ? g->alpha + gy * g->width : nullptr;
@@ -124,7 +123,7 @@ void forget(Terminal *t) {
 // What's typed goes to one program at a time, even if several print.
 void terminals_start() {
     int scale = width >= 2560 ? 2 : 1;
-    if (!set_up(main_terminal, width / (CELL_W * scale), height / (CELL_H * scale), scale)) set_up(main_terminal, 0, 0, 1);
+    if (!set_up(main_terminal, (width - 2 * MARGIN) / (CELL_W * scale), (height - 2 * MARGIN) / (CELL_H * scale), scale)) set_up(main_terminal, 0, 0, 1);
     ksnprintf(main_terminal->title, sizeof main_terminal->title, "Terminal");
     if (main_terminal->cells) terminal_show(main_terminal);
 }
@@ -145,9 +144,8 @@ void terminal_show(Terminal *t) {
     // If it's from a program with a window, such as when that prints something, stay out of the way.
     bool in_front = true;
     for (Client &c : clients) if (c.pid && c.terminal == t && has_window(&c)) in_front = false;
-    int m = 2 * margin(t);
-    t->window = open_terminal_window(t, t == main_terminal ? width : t->cols * CELL_W * t->scale + m,
-                                     t == main_terminal ? height : t->rows * CELL_H * t->scale + m, in_front);
+    t->window = open_terminal_window(t, t == main_terminal ? width : t->cols * CELL_W * t->scale + 2 * MARGIN,
+                                     t == main_terminal ? height : t->rows * CELL_H * t->scale + 2 * MARGIN, in_front);
     if (t->window) terminal_redraw(t);
 }
 
@@ -211,7 +209,7 @@ bool terminals_draw() {
         t.dirty = false;
         any = true;
         int cursor = t.window == focused && !t.ended ? t.cy * t.cols + t.cx : -1;
-        int w = CELL_W * t.scale, h = CELL_H * t.scale, m = margin(&t);
+        int w = CELL_W * t.scale, h = CELL_H * t.scale;
         for (int row = 0; row < t.rows; row++) {
             int first = t.cols, last = -1;
             for (int col = 0; col < t.cols; col++) {
@@ -224,7 +222,7 @@ bool terminals_draw() {
                 if (col < first) first = col;
                 last = col;
             }
-            if (last >= 0) damage(t.window, {m + first * w, m + row * h, (last - first + 1) * w, h});
+            if (last >= 0) damage(t.window, {MARGIN + first * w, MARGIN + row * h, (last - first + 1) * w, h});
         }
     }
     return any;

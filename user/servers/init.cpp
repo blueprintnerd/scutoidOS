@@ -14,7 +14,7 @@ struct ServiceInfo {
     int irqs[2];                        // 0: none
     bool screen;
     bool keep;                          // restart it even if it ends normally
-    bool disk = false;                  // gets the disk controller
+    bool disk = false;                  // gets the disk controllers
     int pid = 0;
     int crashes = 0;
     uint64_t started = 0;
@@ -31,33 +31,42 @@ ServiceInfo services[] = {
 
 // ---- PCI: finding out what's plugged in ----
 
-uint64_t disk_registers;                // 0: there's no disk controller
+uint64_t disk_registers;                // of the SATA controller, or 0 if there isn't one
+bool ide;                               // is there an older IDE controller?
+uint32_t ide_dma;                       // the ports for letting it use memory by itself, or 0
 
 uint32_t pci_address(uint32_t device, uint32_t offset) { return 1u << 31 | device << 8 | offset; }
 uint32_t pci_read(uint32_t device, uint32_t offset) { outl(0xCF8, pci_address(device, offset)); return inl(0xCFC); }
 void pci_write(uint32_t device, uint32_t offset, uint32_t value) { outl(0xCF8, pci_address(device, offset)); outl(0xCFC, value); }
 
-// Finds an AHCI controller, and lets it use memory by itself.
-void find_disk_controller() {
+// Finds a SATA (AHCI) controller, and lets it use memory by itself. Virtual machines often have IDE instead, or both.
+void find_disk_controllers() {
     for (uint32_t device = 0; device < 65536; device++) {       // bus, slot and function in one number
         if (pci_read(device, 0) == 0xFFFFFFFF) { if (!(device & 7)) device |= 7; continue; }        // nothing here
-        if (pci_read(device, 8) >> 8 == 0x010601) {
-            uint32_t address = pci_read(device, 0x24) & ~0xFFFu;
-            if (!address) return;
-            pci_write(device, 4, (pci_read(device, 4) & 0xFFFF) | 1 << 1 | 1 << 2 | 1 << 10);       // no interrupts: we ask
-            disk_registers = address;
-            return;
+        uint32_t kind = pci_read(device, 8) >> 8;
+        if (kind == 0x010601 && !disk_registers) {
+            if (uint32_t address = pci_read(device, 0x24) & ~0xFFFu) {
+                pci_write(device, 4, (pci_read(device, 4) & 0xFFFF) | 1 << 1 | 1 << 2 | 1 << 10);   // no interrupts: we ask
+                disk_registers = address;
+            }
+        }
+        if (kind >> 8 == 0x0101 && !(kind & 5) && !ide) {       // 5: it isn't at the usual ports
+            ide = true;
+            uint32_t ports = pci_read(device, 0x20);
+            if (kind & 0x80 && ports & 1) ide_dma = ports & 0xFFF0;
+            pci_write(device, 4, (pci_read(device, 4) & 0xFFFF) | 1 | (ide_dma ? 1 << 2 : 0));
         }
         if (!(device & 7) && !(pci_read(device, 12) >> 16 & 0x80)) device |= 7;                     // only one function
     }
 }
 
 void start(ServiceInfo &s) {
-    if (s.disk && !disk_registers) return;
-    char address[24];
+    if (s.disk && !disk_registers && !ide) return;
+    char address[24], dma[24] = "";
     ksnprintf(address, sizeof address, "%lu", disk_registers);
-    const char *argv[] = {s.name, address};
-    int64_t pid = sys_spawn(s.name, s.disk ? 2 : 1, argv);
+    if (ide) ksnprintf(dma, sizeof dma, "%u", ide_dma);
+    const char *argv[] = {s.name, address, dma};
+    int64_t pid = sys_spawn(s.name, s.disk ? 3 : 1, argv);
     if (pid < 0) return;
     s.pid = static_cast<int>(pid);
     s.started = uptime_ms();
@@ -69,8 +78,14 @@ void start(ServiceInfo &s) {
         sys_grant(pid, GRANT_KILL, 0);          // for closing windows that don't answer
     }
     if (s.disk) {
-        sys_grant(pid, GRANT_MEMORY, disk_registers, 4096);
-        sys_grant(pid, GRANT_DMA, 0);
+        if (disk_registers) sys_grant(pid, GRANT_MEMORY, disk_registers, 4096);
+        if (disk_registers || ide_dma) sys_grant(pid, GRANT_DMA, 0);
+        if (ide_dma) sys_grant(pid, GRANT_PORTS, ide_dma, ide_dma + 15);
+        static constexpr uint64_t CABLES[] = {0x1F0, 0x170};
+        if (ide) for (uint64_t ports : CABLES) {
+            sys_grant(pid, GRANT_PORTS, ports, ports + 7);
+            sys_grant(pid, GRANT_PORTS, ports + 0x206, ports + 0x206);
+        }
     }
     sys_start(pid);
 }
@@ -100,7 +115,8 @@ ServiceInfo *find(Message &m) {
 int main(int, char **) {
     sys_grant(INIT_PID, GRANT_PORTS, 0xCF8, 0xCFF);     // PCI, and the chipset's reset switch at 0xCF9
     sys_grant(INIT_PID, GRANT_PORTS, 0x604, 0x605);     // QEMU's power switch
-    find_disk_controller();
+    sys_grant(INIT_PID, GRANT_PORTS, 0x4004, 0x4005);   // VirtualBox's
+    find_disk_controllers();
     for (ServiceInfo &s : services) start(s);
     for (;;) {
         Message m;
@@ -125,7 +141,7 @@ int main(int, char **) {
             break;
         }
         case MSG_REBOOT: outb(0xCF9, 0x02); outb(0xCF9, 0x06); break;
-        case MSG_SHUTDOWN: outw(0x604, 0x2000); break;
+        case MSG_SHUTDOWN: outw(0x604, 0x2000); outw(0x4004, 0x3400); break;
         default: break;
         }
         sys_reply(m.from, &m);

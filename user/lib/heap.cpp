@@ -130,6 +130,16 @@ void kfree(void *p) {
     link(b);
 }
 
+void *krealloc(void *p, size_t size) {
+    size_t have = p ? size_of(block_of(p)) : 0;
+    if (p && size <= have && size >= have / 2) return p;
+    void *to = kmalloc(size);
+    if (!to) return nullptr;
+    memcpy(to, p, have < size ? have : size);
+    kfree(p);
+    return to;
+}
+
 size_t heap_total() { return total; }
 size_t heap_used() { return used; }
 

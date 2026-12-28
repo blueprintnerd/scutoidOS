@@ -5,8 +5,8 @@ import random
 
 # ---- variables ----
 int rounds = 5
-int scores[rounds]              # a list of 5 zeros
-char grades[] = "FDCBA"         # text
+int scores[rounds]      
+char grades[] = "FDCBA"         
 str player = input("Your name: ") or "Player"
 
 
@@ -47,14 +47,16 @@ char grade(int total):
 
 void draw_chart():
     int width = 80, left = 60, bottom = gfx_height() - 100
-    gfx_rect(0, 0, gfx_width(), gfx_height(), 0, 0x1B2B3A)
+    gfx_rect(0, 0, gfx_width(), gfx_height(), 0, 0xE9EFED)
     str title = f"{player}: {sum(scores)} points"
-    gfx_text(left, 40, title, len(title), 0xFFFFFF, 3)
+    gfx_font(FONT_DISPLAY, 36)
+    gfx_text(left, 40, title, len(title), 0x0B3B36, 1)
+    gfx_font(FONT_SANS)
     for i, score in enumerate(scores):
         int x = left + i * (width + 20), tall = score * 40
-        gfx_rect(x, bottom - tall, width, tall, 8, 0x8CC265)
-        gfx_text(x + 30, bottom + 10, str(score), 2, 0xFFFFFF, 2)
-    gfx_text(left, bottom + 60, "Press any key", 13, 0x8A93A0, 1)
+        gfx_rect(x, bottom - tall, width, tall, 4, 0x0F766E)
+        gfx_text(x + 30, bottom + 10, str(score), 2, 0x15201D, 2)
+    gfx_text(left, bottom + 60, "Press any key", 13, 0x435550, 1)
     gfx_flush()
 
 

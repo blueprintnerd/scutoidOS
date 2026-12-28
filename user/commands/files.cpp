@@ -89,3 +89,28 @@ COMMAND(cp, "copy a file: cp FROM TO") {
     }
     failed(argv[1], n);
 }
+
+COMMAND(format, "set up an empty disk to keep files on: format [DISK]") {
+    static const char *const uses[] = {"empty", "your files are on this one", "has something else on it"};
+    DiskInfo d;
+    int count = 0, empty = 0, chosen = 0;
+    bool ready = false;
+    for (; disk_info(count, &d); count++) {
+        kprintf("  disk %d  %8lu MB  %s\n", count + 1, d.size >> 20, uses[d.use]);
+        if (d.use == DISK_EMPTY) { empty++; chosen = count + 1; }
+        if (d.use == DISK_SCONE) ready = true;
+    }
+    if (!count) { print("There's no disk. Attach a SATA or IDE one, then start scone again.\n"); return; }
+    if (ready) { print("There's nothing to do.\n"); return; }
+    if (argc > 1) chosen = strlen(argv[1]) == 1 ? argv[1][0] - '0' : 0;
+    else if (!empty) { print("None of them are empty, and scone won't erase a disk that isn't.\n"); return; }
+    else if (empty > 1) { print("Which one? Type 'format' and its number.\n"); return; }
+    if (chosen < 1 || !disk_info(chosen - 1, &d)) { print("There's no disk with that number.\n"); return; }
+    if (d.use != DISK_EMPTY) { kprintf("Disk %d isn't empty, and scone won't erase it.\n", chosen); return; }
+    if (d.size < 40 << 20) { print("It's too small. It has to be at least 40 MB.\n"); return; }
+    char question[80], answer[8];
+    ksnprintf(question, sizeof question, "Keep files on disk %d? (y/n) ", chosen);
+    if (readline(question, answer, sizeof answer) < 1 || (answer[0] != 'y' && answer[0] != 'Y')) return;
+    int64_t r = format_disk(chosen - 1);
+    if (!failed("format", r)) print("Done. Files you save now stay there.\n");
+}

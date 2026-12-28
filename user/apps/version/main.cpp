@@ -22,18 +22,16 @@ static int text_wrapped(Box b, const char *s, uint32_t color) {
 }
 
 static void about() {
-    theme.window = 0x1E2430;
-    theme.text = 0xD7DAE0;
-    theme.title = 0x0B3B36;
+    int workspace = gfx_height() - 58;
 
-    int workspace = gfx_height() - 32;
-
-    Window w = {.title = "About ScutoidOS", .width = gfx_width() / 2, .height = workspace / 2};
+    Window w = {.title = "About scutoidOS", .width = gfx_width() / 2, .height = workspace / 2};
 
     while (ui_frame(&w)) {
-        ui_place(16, 16, w.width * 60 / 100 - 32, w.height - 32);
+        gfx_symbol(24, 24, SYMBOL_SCUTOIDOS, 40, theme.heading);
+        ui_place(24, 88, w.width * 60 / 100 - 48, w.height - 112);
         Box b = ui_box(0);
-        text_wrapped(b, "ScutoidOS 1.0 (Scone)", theme.text);
+        b.y += text_wrapped(b, "scutoidOS 1.0 (Scone)", theme.text);
+        text_wrapped(b, "Operating system by Scutoid.", theme.faint);
     }
 }
 

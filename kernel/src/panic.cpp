@@ -21,7 +21,8 @@ void panic(const char *fmt, ...) {
         // White on red across the top of the screen.
         auto *pixels = static_cast<volatile uint32_t *>(screen->address);
         size_t stride = screen->pitch / 4, x = 1, y = 0;
-        uint32_t red = 0xA0u << screen->red_mask_shift;
+        // The brand kit's danger colour.
+        uint32_t red = 0xB3u << screen->red_mask_shift | 0x26u << screen->green_mask_shift | 0x1Eu << screen->blue_mask_shift;
         for (size_t i = 0; i < stride * 128 && i / stride < screen->height; i++) pixels[i] = red;
         for (const char *c = text; *c; c++) {
             if (*c == '\n' || (x + 1) * 8 > screen->width) { x = 1; y++; }

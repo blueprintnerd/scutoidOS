@@ -10,6 +10,7 @@
 #include "py.h"
 #include "scone.h"
 #include "embedded.h"
+#include "images.h"
 
 volatile bool interrupt_requested;
 static size_t used;
@@ -22,6 +23,14 @@ void *kmalloc(size_t n) {
     return p;
 }
 void kfree(void *p) { if (p) used -= malloc_usable_size(p); free(p); }
+void *krealloc(void *p, size_t n) {
+    void *to = kmalloc(n);
+    if (!to) return nullptr;
+    size_t have = p ? malloc_usable_size(p) : 0;
+    memcpy(to, p ? p : "", have < n ? have : n);
+    kfree(p);
+    return to;
+}
 size_t heap_total() { return total; }
 size_t heap_used() { return used; }
 
@@ -107,7 +116,10 @@ void gfx_line(int, int, int, int, uint32_t) {}
 void gfx_ellipse(int, int, int, int, uint32_t, bool) {}
 void gfx_text(int, int, const char *, size_t, uint32_t, int) {}
 int gfx_text_width(const char *, size_t n, int scale) { return static_cast<int>(n) * 8 * scale; }
-void gfx_font(Font) {}
+void gfx_font(Font, int) {}
+void gfx_symbol(int, int, Symbol s, int size, uint32_t) { printf("[symbol %c: %d]\n", static_cast<char>(s), size); }
+void gfx_image(int x, int y, Image *i, int w, int h) { printf("[picture of %d x %d at %d, %d: %d, %d]\n", i->w, i->h, x, y, w, h); }
+bool gfx_icon(int x, int y, const char *app, int size) { printf("[icon of %s at %d, %d: %d]\n", app, x, y, size); return !strcmp(app, "package"); }
 void gfx_flush() {}
 void gfx_cursor(bool) {}
 
@@ -140,5 +152,6 @@ int main(int argc, char **argv) {
         py_run(name.c_str(), src.data(), src.size(), argc - 1, argv + 1);
     }
     fflush(stdout);
+    forget_images();
     if (used) { fprintf(stderr, "LEAK: %zu bytes still allocated\n", used); return 1; }
 }

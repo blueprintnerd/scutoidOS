@@ -21,6 +21,10 @@ constexpr int64_t FAT_APPEND = -1;
 // `start` is the first sector of the volume. It's only opened if it's FAT32 and
 // is labelled SCONE, so that a real computer's other disks are left alone.
 int64_t fat_mount(uint64_t start, uint64_t sectors);
+// Makes an empty volume labelled SCONE, on the whole of an empty disk. It has a
+// partition table too, as other systems expect one. fat_mount(FAT_START, ...) opens it.
+constexpr uint64_t FAT_START = 2048;
+int64_t fat_format(uint64_t disk_sectors);
 int64_t fat_info(const char *path, FatItem *out);
 // Goes through a folder. Start with *position at 0. Returns 1, or 0 at the end.
 int64_t fat_next(const char *path, int64_t *position, FatItem *out);

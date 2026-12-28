@@ -135,7 +135,7 @@ void serve_readers() {
         if (found) {
             const Event &e = q->events[q->tail % Queue::SIZE];
             m.a[0] = e.type;
-            m.a[1] = e.type == Event::KEY ? e.key : e.x;
+            m.a[1] = e.type == Event::MOUSE ? e.x : e.key;
             m.a[2] = e.y;
             m.a[3] = e.buttons;
             m.a[4] = e.window;
@@ -144,6 +144,34 @@ void serve_readers() {
         if (sys_reply(c.pid, &m) == 0 && found) q->tail++;
         c.reading = false;
     }
+}
+
+// ---- keys being held down, for the window with the keyboard if it asked to know ----
+
+int held[16], held_count, held_window;
+
+void send_held(Event::Type type, int key) {
+    Window *w = find_window(held_window);
+    if (Client *c = w ? find_client(w->owner) : nullptr) c->events.push({type, key, 0, 0, 0, held_window});
+}
+
+void key_held(int key, bool down) {
+    int i = 0;
+    while (i < held_count && held[i] != key) i++;
+    if (!down && i < held_count) {
+        send_held(Event::RELEASE, key);
+        held[i] = held[--held_count];
+    } else if (down && i == held_count && i < 16 && focused && focused->spec.flags & WINDOW_GAME_KEYS) {
+        held_window = focused->id;
+        held[held_count++] = key;
+        send_held(Event::PRESS, key);
+    }
+}
+
+// Once another window has the keyboard, the first one won't hear about keys coming up.
+void check_held() {
+    if (!held_count || (focused && focused->id == held_window)) return;
+    while (held_count) send_held(Event::RELEASE, held[--held_count]);
 }
 
 bool get_spec(const Message &m, WindowSpec *s) {
@@ -210,7 +238,7 @@ void handle(Message &m) {
         m.a[0] = w ? w->id : 0;
         m.size = 0;
         if (!w) break;
-        m.a[1] = (w == focused ? int64_t{WINDOW_FOCUSED} : 0) | (w->minimized ? int64_t{WINDOW_MINIMIZED} : 0);
+        m.a[1] = (w == focused ? int64_t{WINDOW_FOCUSED} : 0) | (w->minimized ? int64_t{WINDOW_MINIMIZED} : 0) | (w->terminal ? int64_t{WINDOW_IS_TERMINAL} : 0);
         m.a[2] = w->spec.title_color;
         m.size = sizeof w->spec.title;
         memcpy(m.data, w->spec.title, sizeof w->spec.title);
@@ -235,6 +263,10 @@ void handle(Message &m) {
         if (Client *c = find_client(focused->owner)) c->events.push({Event::KEY, key, 0, 0, 0, focused->id});
         break;
     }
+    case MSG_KEY_HELD:
+        answer = false;
+        key_held(static_cast<int>(m.a[0]), m.a[1]);
+        break;
     case MSG_SWITCH_WINDOW:
         answer = false;
         switch_window();
@@ -282,6 +314,7 @@ int main(int, char **) {
     for (;;) {
         Message m;
         if (sys_recv(ANYONE, &m, next_timeout()) == 0) handle(m);
+        check_held();
         serve_readers();
         serve_serial();
         if (uint64_t now = uptime_ms(); now - last_drawn >= FRAME && update_screen()) last_drawn = now;

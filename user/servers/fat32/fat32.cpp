@@ -571,6 +571,77 @@ int64_t fat_mount(uint64_t start, uint64_t sectors) {
     return 0;
 }
 
+// The same layout as tools/mkdisk.cpp, after a partition table.
+int64_t fat_format(uint64_t disk_sectors) {
+    constexpr uint64_t MOST = uint64_t{128} << 21;              // 128 GB, or the FAT would take up too much memory
+    if (disk_sectors < 40 * 2048) return E_FULL;                // FAT32 can't be this small
+    uint64_t space = disk_sectors - FAT_START;
+    uint32_t total = static_cast<uint32_t>(space < MOST ? space : MOST), reserved = 32, per_cluster = 1;
+    while (per_cluster < 64 && total / (per_cluster * 2) > 130000) per_cluster *= 2;
+    uint32_t fat = 1;
+    while ((total - reserved - 2 * fat) / per_cluster + 2 > fat * 128) fat++;
+    uint32_t clusters = (total - reserved - 2 * fat) / per_cluster;
+
+    static uint8_t block[BLOCK_MAX * SECTOR];
+    memset(block, 0, sizeof block);
+    uint32_t used = reserved + 2 * fat + per_cluster;           // up to the end of the root folder
+    for (uint32_t i = 0; i < used;) {
+        uint32_t n = used - i < BLOCK_MAX ? used - i : BLOCK_MAX;
+        if (!write_sectors(FAT_START + i, n, block)) return E_DISK;
+        i += n;
+    }
+    auto put = [&](uint64_t sector) {
+        bool ok = write_sectors(sector, 1, block);
+        memset(block, 0, SECTOR);
+        return ok;
+    };
+    memcpy(block, "SCONE      \x08", 12);                       // the label, which is the root folder's first entry
+    put_date(block + 22);
+    if (!put(FAT_START + reserved + 2 * fat)) return E_DISK;
+    for (uint32_t copy = 0; copy < 2; copy++) {
+        put32(block, 0x0FFFFFF8);
+        put32(block + 4, LAST);
+        put32(block + 8, LAST);
+        if (!put(FAT_START + reserved + copy * fat)) return E_DISK;
+    }
+    for (uint32_t i = 0; i < 2; i++) {
+        uint32_t copy = i ? 0 : 6;                              // the spare one first
+        put32(block, 0x41615252);
+        put32(block + 484, 0x61417272);
+        put32(block + 488, clusters - 1);
+        put32(block + 492, 3);
+        put16(block + 510, 0xAA55);
+        if (!put(FAT_START + copy + 1)) return E_DISK;
+        memcpy(block, "\xEB\x58\x90SCONE   ", 11);
+        put16(block + 11, SECTOR);
+        block[13] = static_cast<uint8_t>(per_cluster);
+        put16(block + 14, reserved);
+        block[16] = 2;                                          // copies of the FAT
+        block[21] = 0xF8;                                       // a hard disk
+        put16(block + 24, 63);
+        put16(block + 26, 255);
+        put32(block + 28, FAT_START);
+        put32(block + 32, total);
+        put32(block + 36, fat);
+        put32(block + 44, 2);                                   // the root folder's cluster
+        put16(block + 48, 1);
+        put16(block + 50, 6);
+        block[64] = 0x80;
+        block[66] = 0x29;
+        put32(block + 67, static_cast<uint32_t>(fat_clock()));
+        memcpy(block + 71, "SCONE      FAT32   ", 19);
+        put16(block + 510, 0xAA55);
+        if (!put(FAT_START + copy)) return E_DISK;
+    }
+    // The table of partitions comes last. Without it, the disk isn't ours yet.
+    memset(block + 447, 0xFF, 7);
+    block[450] = 0x0C;                                          // FAT32
+    put32(block + 454, FAT_START);
+    put32(block + 458, total);
+    put16(block + 510, 0xAA55);
+    return put(0) && block_flush() ? 0 : int64_t{E_DISK};
+}
+
 int64_t fat_info(const char *path, FatItem *out) {
     Item it;
     uint32_t parent;

@@ -145,6 +145,23 @@ int64_t disk_space(uint64_t *total, uint64_t *available) {
     return r;
 }
 
+bool disk_info(int number, DiskInfo *d) {
+    Message m = {};
+    m.type = MSG_DISK_INFO;
+    m.a[0] = number;
+    if (ask(&m)) return false;
+    d->size = static_cast<uint64_t>(m.a[1]);
+    d->use = static_cast<DiskUse>(m.a[2]);
+    return true;
+}
+
+int64_t format_disk(int number) {
+    Message m = {};
+    m.type = MSG_DISK_FORMAT;
+    m.a[0] = number;
+    return ask(&m, 0, false);
+}
+
 const char *error_text(int64_t error) {
     switch (error) {
     case E_DENIED: return "not allowed";
@@ -158,7 +175,7 @@ const char *error_text(int64_t error) {
     case E_BAD_NAME: return "files can't have that name";
     case E_FULL: return "the disk is full";
     case E_TOO_BIG: return "files can't be bigger than 4 GB";
-    case E_NO_DISK: return "there's no disk labelled SCONE";
+    case E_NO_DISK: return "there's no disk for files (type 'format' to set one up)";
     case E_DISK: return "the disk has a problem";
     default: return error < 0 ? "something went wrong" : "no error";
     }

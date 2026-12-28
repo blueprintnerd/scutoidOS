@@ -1,0 +1,7 @@
+{
+    "name": "DOOM",
+    "description": "The first episode of the 1993 game",
+    "language": "c++",
+    "flags": "-DNORMALUNIX -DLINUX -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -fno-strict-aliasing -w",
+    "color": "#0B3B36"
+}

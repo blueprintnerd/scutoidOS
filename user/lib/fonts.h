@@ -13,6 +13,12 @@ struct Glyph {
 // size is the letter size in pixels. Results are kept, so asking again is quick.
 const Glyph *font_glyph(Font font, int size, char c);
 
+// What gfx_font() was last told, to put it back afterwards.
+struct FontState { Font font; int size; };
+FontState gfx_font_now();
+
+static inline double square_root(double x) { __asm__ ("sqrtsd %0, %0" : "+x"(x)); return x; }
+
 // Mix two 0xRRGGBB colours: alpha 0 is all `under`, 255 is all `over`.
 static inline uint32_t mix(uint32_t under, uint32_t over, uint32_t alpha) {
     alpha += alpha >> 7;        // so that 255 becomes exactly 256

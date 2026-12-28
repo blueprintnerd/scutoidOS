@@ -19,5 +19,10 @@ for t in tests/scone/*.py tests/scone/package/main.py; do
 done
 ./obj/test/mkdisk obj/test/disk.img 40
 ./obj/test/fat32 obj/test/disk.img 2000 || failed=1
+for size in 40 300; do          # and empty ones, which it formats
+    rm -f obj/test/disk.img
+    truncate -s ${size}M obj/test/disk.img
+    ./obj/test/fat32 obj/test/disk.img 2000 || failed=1
+done
 rm -f obj/test/disk.img
 exit $failed

@@ -1,6 +1,7 @@
 {
     "name": "About",
-    "description": "About ScutoidOS",
+    "description": "About scutoidOS",
     "language": "c++",
+    "icon": "icon.png",
     "color": "#0B3B36"
 }

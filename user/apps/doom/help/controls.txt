@@ -1,0 +1,13 @@
+Controls
+Arrow keys: move and turn
+Ctrl: shoot
+Space: open doors and press switches
+Shift: run
+Alt and an arrow, or comma and full stop: step sideways
+1 to 7: choose a weapon
+Tab: map
+Esc: menu
+F2 and F3: save and load
+Alt+Enter: fullscreen
+
+There's no sound, and the mouse isn't used.

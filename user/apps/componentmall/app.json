@@ -2,5 +2,7 @@
     "name": "Components",
     "description": "Every button and widget in ui.h",
     "language": "c++",
-    "color": "#0000FF"
+    "icon": "icon.png",
+    "color": "#0B3B36",
+    "launcher": false
 }

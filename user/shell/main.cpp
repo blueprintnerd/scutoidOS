@@ -45,6 +45,9 @@ void complete(char *buf, size_t cap) {
 
 }
 
+// An app with a mistake in it isn't in this build.
+static void say_left_out(const LeftOutApp &app) { kprintf("\x1b[93m%s was left out of this build:\x1b[0m %s\n", app.id, app.why); }
+
 // Run one line. Each command is a new process: `shell -c line` for the ones in
 // user/commands, or the app itself for user/apps.
 static void run_line(const char *line) {
@@ -66,7 +69,10 @@ static void run_line(const char *line) {
         run_program("shell", 3, args);
     } else if (const AppInfo *app = find_app(argv[0]); app && !app->hidden) {
         run_program(argv[0], argc, argv);
-    } else kprintf("\x1b[91m%s: unknown command\x1b[0m (try 'help')\n", argv[0]);
+    } else {
+        for (const LeftOutApp &app : left_out_apps) if (!strcmp(app.id, argv[0])) { say_left_out(app); return; }
+        kprintf("\x1b[91m%s: unknown command\x1b[0m (try 'help')\n", argv[0]);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -85,7 +91,11 @@ int main(int argc, char **argv) {
 
     // A terminal in a window can be left with exit or Ctrl+D. The main one is always there.
     bool window = argc == 2 && !strcmp(argv[1], "-w");
-    print("\n  \x1b[93mscone\x1b[0m\n  Type 'help' for commands\n\n");
+    print("\n  \x1b[97mscutoidOS\x1b[0m\n  Type 'help' for commands\n\n");
+    if (!window && left_out_apps.count) {
+        for (const LeftOutApp &app : left_out_apps) { print("  "); say_left_out(app); }
+        print("\n");
+    }
     static History history;
     char line[LINE];
     for (;;) {

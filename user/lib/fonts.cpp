@@ -3,7 +3,6 @@
 // The font files come from user/fonts/ (see fontfiles.S). The hard part is done
 // by stb_truetype, which only needs a few things from a C library.
 
-static double square_root(double x) { __asm__ ("sqrtsd %0, %0" : "+x"(x)); return x; }
 static int round_down(double x) { int i = static_cast<int>(x); return i > x ? i - 1 : i; }
 static int round_up(double x) { int i = static_cast<int>(x); return i < x ? i + 1 : i; }
 static double unused(double, double = 0) { return 0; }      // for features we don't use
@@ -31,7 +30,7 @@ static double unused(double, double = 0) { return 0; }      // for features we d
 #include "stb_truetype.h"
 #pragma GCC diagnostic pop
 
-extern "C" const unsigned char font_sans[], font_bold[], font_mono[];
+extern "C" const unsigned char font_sans[], font_bold[], font_mono[], font_display[], font_symbols[];
 
 namespace {
 
@@ -50,13 +49,13 @@ constexpr int FACES = 12;
 Face *faces[FACES];
 uint32_t uses;
 
-stbtt_fontinfo infos[3];
-bool loaded[3];
+constexpr const unsigned char *files[] = {font_sans, font_bold, font_mono, font_display, font_symbols};     // in the order of Font
+stbtt_fontinfo infos[5];
+bool loaded[5];
 
 const stbtt_fontinfo *load(Font font) {
     if (!loaded[font]) {
-        const unsigned char *data = font == FONT_MONO ? font_mono : font == FONT_BOLD ? font_bold : font_sans;
-        if (!stbtt_InitFont(&infos[font], data, 0)) return nullptr;
+        if (!stbtt_InitFont(&infos[font], files[font], 0)) return nullptr;
         loaded[font] = true;
     }
     return &infos[font];
@@ -85,7 +84,7 @@ Face *find_face(Font font, int size) {
 
 const Glyph *font_glyph(Font font, int size, char c) {
     static const Glyph nothing = {};
-    if (font < FONT_SANS || font > FONT_MONO) font = FONT_SANS;
+    if (font < FONT_SANS || font > FONT_SYMBOLS) font = FONT_SANS;
     if (size < 1) size = 1;
     if (size > 1000) size = 1000;
     int i = static_cast<unsigned char>(c) - FIRST;

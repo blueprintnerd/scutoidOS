@@ -15,5 +15,6 @@ void pmm_init(volatile limine_memmap_response *map, uint64_t hhdm_offset);
 // `count` zeroed pages in a row. Returns a physical address, or 0 if out of memory.
 uint64_t pmm_alloc(size_t count = 1);
 void pmm_free(uint64_t phys, size_t count = 1);
-uint64_t pmm_total_pages();
+uint64_t pmm_installed_pages();     // all the memory in the machine that we know of
+uint64_t pmm_total_pages();         // what was left for programs after booting
 uint64_t pmm_free_pages();

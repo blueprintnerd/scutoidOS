@@ -76,13 +76,21 @@ static void compare_folder(const std::string &path) {
 }
 
 int main(int argc, char **argv) {
-    std::ifstream in(argv[1], std::ios::binary);
-    disk.assign(std::istreambuf_iterator<char>(in), {});
+    std::ifstream in(argv[1], std::ios::binary | std::ios::ate);
+    disk.resize(size_t(in.tellg()));
+    in.seekg(0);
+    in.read(disk.data(), std::streamsize(disk.size()));
     int steps = argc > 2 ? atoi(argv[2]) : 3000;
     std::mt19937 rng(argc > 3 ? unsigned(atoi(argv[3])) : 1);
     auto pick = [&](int n) { return int(rng() % unsigned(n)); };
     bool damage = argc > 4;
-    if (int64_t r = fat_mount(0, disk.size() / SECTOR)) fail("mount", argv[1], r, 0);
+    // An empty one is formatted first, like `format` does.
+    uint64_t start = 0, sectors = disk.size() / SECTOR;
+    if (std::all_of(disk.begin(), disk.end(), [](char c) { return !c; })) {
+        if (int64_t r = fat_format(sectors)) fail("format", argv[1], r, 0);
+        start = FAT_START;
+    }
+    if (int64_t r = fat_mount(start, sectors - start)) fail("mount", argv[1], r, 0);
 
     static const char *names[] = {"A.TXT", "readme.txt", "calculator.py", "My Photos", "a rather long name to need several pieces.jpeg",
         "a rather long name to need several others.jpeg", "x", "noext", ".hidden", "two.dots.tar", "caf\xC3\xA9.txt", "[odd]+name.c", "A RATH~1.JPE",
@@ -108,7 +116,7 @@ int main(int argc, char **argv) {
                 if (pick(2)) where = (32 + 2 * 1000) * SECTOR + rng() % (200 * SECTOR);
                 for (int i = pick(8); i >= 0; i--) disk[where + size_t(i)] = char(rng());
             }
-            if (pick(5) == 0) fat_mount(0, disk.size() / SECTOR);
+            if (pick(5) == 0) fat_mount(start, sectors - start);
         }
         // A name that is really another file's short one is hard to predict: ask.
         FatItem f;
@@ -184,7 +192,7 @@ int main(int argc, char **argv) {
             else expect("info", p, r, exists ? 0 : int64_t{E_NOT_FOUND});
         }
         if (!damage && step % 500 == 499) {
-            expect("mount again", "", fat_mount(0, disk.size() / SECTOR), 0);     // nothing may live only in memory
+            expect("mount again", "", fat_mount(start, sectors - start), 0);     // nothing may live only in memory
             compare_folder("");
         }
     }

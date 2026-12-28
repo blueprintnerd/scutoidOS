@@ -11,11 +11,12 @@ fb.clear(COLORS[-1])
 
 
 def draw_bar():
-    fb.rect(0, 0, fb.width(), BAR, 0x2A2F3A)
+    fb.rect(0, 0, fb.width(), BAR, 0xE9EFED)
     for i, c in enumerate(COLORS):
-        fb.rect(8 + i * 36, 6, 28, 28, 0xFFFFFF if c == color else 0x6B717D, 6)
-        fb.rect(9 + i * 36, 7, 26, 26, c, 5)
-    fb.text(280, 12, f"size {size} (up/down)   c: clear   esc: quit", 0xD7DAE0)
+        fb.rect(8 + i * 36, 6, 28, 28, 0x15201D if c == color else 0xCCD8D4, 4)
+        edge = 3 if c == color else 1
+        fb.rect(8 + i * 36 + edge, 6 + edge, 28 - 2 * edge, 28 - 2 * edge, c, 4 - edge)
+    fb.text(280, 12, f"size {size} (up/down)   c: clear   esc: quit", 0x15201D)
 
 
 draw_bar()

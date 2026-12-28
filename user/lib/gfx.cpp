@@ -1,4 +1,5 @@
 #include "fonts.h"
+#include "images.h"
 #include "scone.h"
 #include "sys.h"
 
@@ -27,7 +28,9 @@ int new_x0, new_y0, new_x1, new_y1;     // what's been drawn in since the last f
 int imax(int a, int b) { return a > b ? a : b; }
 int imin(int a, int b) { return a < b ? a : b; }
 
-Font font = FONT_SANS;
+FontState font = {FONT_SANS, 0};
+constexpr int LETTERS = 15;             // the usual size
+int line_height(int scale) { return (font.size ? font.size * 5 / 4 : 16) * scale; }
 
 void touched(int x0, int y0, int x1, int y1) {
     if (x0 >= x1 || y0 >= y1) return;
@@ -41,6 +44,21 @@ void fill(uint32_t *to, int n, uint32_t color) {
     __asm__ volatile ("rep stosq" : "+D"(to), "+c"(pairs) : "a"(pair) : "memory");
 }
 void nothing_new() { new_x0 = new_y0 = 1 << 30; new_x1 = new_y1 = 0; }
+
+// How much of a pixel is inside a circle, 0 to 255. dx and dy: from its centre to the circle's.
+uint32_t in_circle(double dx, double dy, double radius) {
+    double in = radius - square_root(dx * dx + dy * dy) + 0.5;
+    return in <= 0 ? 0 : in >= 1 ? 255 : static_cast<uint32_t>(in * 255);
+}
+
+// The slope in the brand kit: a wide curve, 45 degrees, and a tight curve. It's 49 wide for a height of 40.
+// How far right it reaches at a height, from 0 at the top to 1.
+double slope(double down) {
+    double y = down * 40;
+    if (y < 3.51) return (0.03 + square_root(144 - (12 - y) * (12 - y))) / 40;
+    if (y < 37.66) return (5 + y) / 40;
+    return (48.31 - square_root(64 - (y - 32) * (y - 32))) / 40;
+}
 
 void dot(int x, int y, uint32_t c) {
     if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1) back[y * width + x] = c;
@@ -109,7 +127,7 @@ WindowSpec make_spec(const char *title, int w, int h, const WindowStyle &s) {
     spec.w = whole ? screen_width() : w;
     spec.h = whole ? screen_height() : h;
     spec.flags = (s.fullscreen ? uint32_t{WINDOW_FULLSCREEN} : 0) | (s.desktop ? uint32_t{WINDOW_DESKTOP} : 0)
-               | (s.cursor ? uint32_t{WINDOW_CURSOR} : 0);
+               | (s.cursor ? uint32_t{WINDOW_CURSOR} : 0) | (s.game_keys ? uint32_t{WINDOW_GAME_KEYS} : 0);
     spec.title_color = s.title;
     spec.title_text = s.title_text;
     spec.shadow = s.shadow;
@@ -277,7 +295,6 @@ void gfx_rect(int rect_x, int rect_y, int rect_w, int rect_h, int radius, uint32
     int max_radius = (rect_w < rect_h ? rect_w : rect_h) / 2;
     if (radius < 0) radius = 0;
     if (radius > max_radius) radius = max_radius;
-    int radius_sq = radius * radius;
     int start_x = imax(rect_x, clip_x0);
     int end_x   = imin(rect_x + rect_w, clip_x1);
     int start_y = imax(rect_y, clip_y0);
@@ -295,28 +312,95 @@ void gfx_rect(int rect_x, int rect_y, int rect_w, int rect_h, int radius, uint32
             continue;
         }
         for (int px = start_x; px < end_x; px++) {
-            int dist_x = 0;
-            if (px < inner_left) {
-                dist_x = inner_left - px;
-            } else if (px > inner_right) {
-                dist_x = px - inner_right;
-            }
-            int dist_y = 0;
-            if (py < inner_top) {
-                dist_y = inner_top - py;
-            } else if (py > inner_bottom) {
-                dist_y = py - inner_bottom;
-            }
-            if (dist_x * dist_x + dist_y * dist_y <= radius_sq) {
-                row[px] = color;
-            }
+            if (px >= inner_left && px <= inner_right) { row[px] = color; continue; }
+            double dx = px < inner_left ? inner_left - px - 0.5 : px - inner_right - 0.5;
+            double dy = py < inner_top ? inner_top - py - 0.5 : py - inner_bottom - 0.5;
+            uint32_t alpha = in_circle(dx, dy, radius);
+            if (alpha) row[px] = mix(row[px], color, alpha);
         }
     }
 }
 
+int gfx_step_width(int h) { return h * 49 / 40; }
+int gfx_step_edge(int row, int h) { return h > 0 && row >= 0 && row < h ? static_cast<int>(slope((row + 0.5) / h) * h + 0.5) : 0; }
+
+void gfx_step(int x, int y, int w, int h, int radius, uint32_t color) {
+    if (w <= 0 || h <= 0) return;
+    int x0 = imax(x, clip_x0), x1 = imin(x + w + gfx_step_width(h) + 1, clip_x1), y0 = imax(y, clip_y0), y1 = imin(y + h, clip_y1);
+    touched(x0, y0, x1, y1);
+    constexpr int PARTS = 4;                // each row is this many thin ones, for a smooth edge
+    for (int py = y0; py < y1; py++) {
+        double ends[PARTS];
+        for (int i = 0; i < PARTS; i++) ends[i] = x + w + slope((py - y + (i + 0.5) / PARTS) / h) * h;
+        for (int px = x0; px < x1; px++) {
+            double part = 0;
+            for (double end : ends) part += end >= px + 1 ? 1 : end <= px ? 0 : end - px;
+            uint32_t alpha = static_cast<uint32_t>(part * 255 / PARTS);
+            if (px < x + radius && py < y + radius) alpha = in_circle(x + radius - px - 0.5, y + radius - py - 0.5, radius);
+            uint32_t &to = back[py * width + px];
+            if (alpha) to = alpha == 255 ? color : mix(to, color, alpha);
+        }
+    }
+}
+
+void gfx_see_through(int x, int y, int w, int h) {
+    int x0 = imax(x, clip_x0), x1 = imin(x + w, clip_x1), y0 = imax(y, clip_y0), y1 = imin(y + h, clip_y1);
+    touched(x0, y0, x1, y1);
+    for (int py = y0; py < y1; py++) for (int px = x0; px < x1; px++) back[py * width + px] |= SEE_THROUGH;
+}
+
+void gfx_image(int x, int y, int w, int h, const uint32_t *image, int image_w, int image_h) {
+    if (w <= 0 || h <= 0 || image_w <= 0 || image_h <= 0) return;
+    int x0 = imax(x, clip_x0), x1 = imin(x + w, clip_x1), y0 = imax(y, clip_y0), y1 = imin(y + h, clip_y1);
+    if (x0 >= x1 || y0 >= y1) return;
+    touched(x0, y0, x1, y1);
+    auto row_size = static_cast<size_t>(x1 - x0) * 4;
+    int last = -1;
+    for (int py = y0; py < y1; py++) {
+        int from = static_cast<int>(int64_t{py - y} * image_h / h);
+        uint32_t *to = back + py * width;
+        if (from == last) { memcpy(to + x0, to - width + x0, row_size); continue; }     // the same as the row above
+        last = from;
+        const uint32_t *row = image + from * image_w;
+        // How far along the image each pixel is, in 65536ths.
+        auto step = static_cast<uint64_t>((int64_t{image_w} << 16) / w), at = step * static_cast<uint64_t>(x0 - x) + step / 2;
+        for (int px = x0; px < x1; px++, at += step) to[px] = row[at >> 16];
+    }
+}
+
+void gfx_image(int x, int y, Image *image, int w, int h) {
+    if (!image || !image->pixels || image->w <= 0 || image->h <= 0) return;
+    auto in_proportion = [](int a, int b, int c) {
+        int64_t n = (int64_t{a} * b + c / 2) / c;
+        return n < 1 ? 1 : n > 1000000 ? 1000000 : static_cast<int>(n);
+    };
+    if (w < 0 && h < 0) { w = image->w; h = image->h; }
+    else if (w < 0) w = h ? in_proportion(h, image->w, image->h) : 0;
+    else if (h < 0) h = w ? in_proportion(w, image->h, image->w) : 0;
+    int x0 = imax(x, clip_x0), x1 = imin(x + w, clip_x1), y0 = imax(y, clip_y0), y1 = imin(y + h, clip_y1);
+    if (x0 >= x1 || y0 >= y1) return;
+    touched(x0, y0, x1, y1);
+    const uint32_t *ready = image_at_size(image, w, h);
+    for (int py = y0; py < y1; py++) {
+        uint32_t *to = back + py * width;
+        const uint32_t *row = ready ? ready + int64_t{py - y} * w : image->pixels + int64_t{py - y} * image->h / h * image->w;
+        for (int px = x0; px < x1; px++) {
+            uint32_t c = row[ready ? px - x : int64_t{px - x} * image->w / w], alpha = c >> 24;
+            if (alpha == 255) to[px] = c & 0xFFFFFF;
+            else if (alpha) to[px] = mix(to[px], c, alpha);
+        }
+    }
+}
+
+bool gfx_image(int x, int y, const char *name, int w, int h) {
+    Image *image = known_image(name, nullptr);
+    gfx_image(x, y, image, w, h);
+    return image;
+}
+
 uint32_t gfx_get(int x, int y) {
     if (!back || x < 0 || y < 0 || x >= width || y >= height) return 0;
-    return back[y * width + x];
+    return back[y * width + x] & 0xFFFFFF;
 }
 
 void gfx_line(int x0, int y0, int x1, int y1, uint32_t c) {
@@ -366,33 +450,44 @@ void gfx_ellipse(int x, int y, int w, int h, uint32_t c, bool fill) {
     }
 }
 
-void gfx_font(Font f) { font = f; }
+void gfx_font(Font f, int size) { font = {f, size < 0 ? 0 : size}; }
+FontState gfx_font_now() { return font; }
+int gfx_text_height(int scale) { return line_height(scale); }
+
+static void draw_glyph(const Glyph *g, int x, int baseline, uint32_t c) {
+    int gx = x + g->x, gy = baseline + g->y;
+    int x0 = imax(gx, clip_x0), x1 = imin(gx + g->width, clip_x1);
+    int y0 = imax(gy, clip_y0), y1 = imin(gy + g->height, clip_y1);
+    touched(x0, y0, x1, y1);
+    for (int py = y0; py < y1; py++) {
+        const uint8_t *alpha = g->alpha + (py - gy) * g->width - gx;
+        uint32_t *line = back + py * width;
+        for (int px = x0; px < x1; px++) if (alpha[px]) line[px] = mix(line[px], c, alpha[px]);
+    }
+}
+
+void gfx_symbol(int x, int y, Symbol s, int size, uint32_t color) {
+    draw_glyph(font_glyph(FONT_SYMBOLS, size, static_cast<char>(s)), x, y + size, color);
+}
+int gfx_symbol_width(Symbol s, int size) { return font_glyph(FONT_SYMBOLS, size, static_cast<char>(s))->advance; }
 
 void gfx_text(int x, int y, const char *s, size_t n, uint32_t c, int size) {
-    int left = x;
+    int left = x, line = line_height(size), letters = (font.size ? font.size : LETTERS) * size;
     for (size_t i = 0; i < n; i++) {
-        if (s[i] == '\n') { x = left; y += 16 * size; continue; }
+        if (s[i] == '\n') { x = left; y += line; continue; }
         if ((s[i] & 0xC0) == 0x80) continue;        // the rest of a letter that was drawn as '?'
-        const Glyph *g = font_glyph(font, 14 * size, s[i]);
-        int gx = x + g->x, gy = y + 13 * size + g->y;
-        int x0 = imax(gx, clip_x0), x1 = imin(gx + g->width, clip_x1);
-        int y0 = imax(gy, clip_y0), y1 = imin(gy + g->height, clip_y1);
-        touched(x0, y0, x1, y1);
-        for (int py = y0; py < y1; py++) {
-            const uint8_t *alpha = g->alpha + (py - gy) * g->width - gx;
-            uint32_t *line = back + py * width;
-            for (int px = x0; px < x1; px++) if (alpha[px]) line[px] = mix(line[px], c, alpha[px]);
-        }
+        const Glyph *g = font_glyph(font.font, letters, s[i]);
+        draw_glyph(g, x, y + line * 13 / 16, c);
         x += g->advance;
     }
 }
 
 int gfx_text_width(const char *s, size_t n, int size) {
-    int widest = 0, x = 0;
+    int widest = 0, x = 0, letters = (font.size ? font.size : LETTERS) * size;
     for (size_t i = 0; i < n; i++) {
         if (s[i] == '\n') { x = 0; continue; }
         if ((s[i] & 0xC0) == 0x80) continue;
-        x += font_glyph(font, 14 * size, s[i])->advance;
+        x += font_glyph(font.font, letters, s[i])->advance;
         if (x > widest) widest = x;
     }
     return widest;

@@ -98,7 +98,8 @@ struct Exit {
 struct SystemInfo {
     uint64_t uptime_ms;
     int64_t boot_time;          // seconds since 1970 when we booted, or 0 if unknown
-    uint64_t memory_total, memory_free;
+    uint64_t memory_total, memory_free;     // for programs to use
+    uint64_t memory_installed;  // in the whole machine, with what the firmware and the boot files take
     int32_t pid;                // of the caller
     // The screen. address is physical, and 0 if there isn't one we can use.
     uint64_t fb_address;
@@ -121,8 +122,10 @@ enum WindowFlag : uint32_t {
     WINDOW_FULLSCREEN = 1,      // covers everything, with no title bar
     WINDOW_DESKTOP = 2,         // the same, but behind every other window
     WINDOW_CURSOR = 4,          // show the mouse pointer (always shown over windows with a title bar)
+    WINDOW_GAME_KEYS = 8,       // Event::PRESS and RELEASE as well as KEY
 };
-enum WindowState : int64_t { WINDOW_FOCUSED = 1, WINDOW_MINIMIZED = 2 };
+constexpr uint32_t SEE_THROUGH = 0xFF000000;
+enum WindowState : int64_t { WINDOW_FOCUSED = 1, WINDOW_MINIMIZED = 2, WINDOW_IS_TERMINAL = 4 };
 enum WindowAction : int64_t { WINDOW_FOCUS, WINDOW_MINIMIZE, WINDOW_CLOSE };
 enum StartKind : int64_t {
     START_FOREGROUND,           // in our terminal; Ctrl+C and typing go to it until it ends
@@ -136,7 +139,8 @@ struct WindowSpec {
     uint32_t flags;
     uint32_t title_color, title_text, shadow;
     int32_t title_height, radius;
-    int32_t dock;               // WINDOW_DESKTOP: this much at the bottom stays in front of the others
+    int32_t dock;               // WINDOW_DESKTOP: this much at the bottom stays in front of the others,
+                                // apart from pixels with SEE_THROUGH in them
     char title[64];
 };
 static_assert(sizeof(WindowSpec) <= sizeof Message::data);
@@ -173,7 +177,8 @@ enum MessageType : int32_t {
     MSG_MOUSE_WHERE,    // a[0]: window, or 0 for the screen -> a[0], a[1]: position in it
 
     // to console, from drivers
-    MSG_KEY,            // a[0]: key
+    MSG_KEY,            // a[0]: key, as typed
+    MSG_KEY_HELD,       // a[0]: key without Shift or Ctrl, a[1]: 1 when it goes down, 0 when it comes up
     MSG_MOUSE,          // a[0], a[1]: movement; a[2]: buttons
     MSG_SWITCH_WINDOW,  // Ctrl+Tab or Alt+Tab
     MSG_SERIAL_READY,   // the serial driver wants text. Answered, when there is some, with:
@@ -188,6 +193,8 @@ enum MessageType : int32_t {
     MSG_FILE_MOVE,      // data: both paths
     MSG_FOLDER_MAKE,
     MSG_FILE_SPACE,     // -> a[1]: bytes in total, a[2]: free
+    MSG_DISK_INFO,      // a[0]: which disk, from 0 -> a[0]: 0, or E_NO_DISK after the last; a[1]: bytes, a[2]: DiskUse, from scone.h
+    MSG_DISK_FORMAT,    // a[0]: which disk. Only works on an empty one, when there's nowhere to keep files yet
 
     // to disk, from fat32. a[0]: which disk -> a[0]: 0 or an Error
     MSG_DISK_OPEN,      // -> a[0]: id of the shared memory that data goes through

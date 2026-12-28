@@ -32,7 +32,7 @@ struct Task {
     uint64_t next_shared;       // where in USER_SHARED the next mapping goes
     uint64_t cpu_ms;
     Exit exit;
-    struct { uint32_t first, last; } ports[4];
+    struct { uint32_t first, last; } ports[6];
     int port_ranges;
     uint32_t irqs;
     uint64_t phys_base, phys_length;

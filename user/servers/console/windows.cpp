@@ -28,8 +28,16 @@ Window *dragged;
 int drag_x, drag_y;
 bool ignoring;                          // a press on a title bar isn't for any program
 
-constexpr int BUTTON = 26;              // the - and x in a title bar
-constexpr int SHADOW = 6;
+constexpr int BUTTON = 26, GAP = 8;     // the - and x in a title
+constexpr int RAIL = 3;                 // the line under the title, as wide as the window
+constexpr int ICON = 15;
+// How far a shadow reaches. It's blurred, and a little lower than the window.
+constexpr int SHADOW = 18, SHADOW_DOWN = 5, SHADOW_BLUR = 21;
+constexpr uint32_t PINE = 0x0B3B36, OTHER = 0xD3DFDB, OTHER_TEXT = 0x435550;       // from the brand kit
+
+enum TitleButton { NO_BUTTON, MINIMIZE, CLOSE };
+Window *hot;                            // the mouse is over this one's
+TitleButton hot_button;
 
 int imax(int a, int b) { return a > b ? a : b; }
 int imin(int a, int b) { return a < b ? a : b; }
@@ -45,10 +53,56 @@ bool visible(const Window *w) { return w->pixels && !w->minimized; }
 int layer(const Window *w) { return w->terminal == main_terminal ? 0 : w->spec.flags & WINDOW_DESKTOP ? 1 : 2; }
 int title_height(const Window *w) { return w->framed() ? w->spec.title_height : 0; }
 Box inside(const Window *w) { return {w->x, w->y, w->w, w->h}; }
-Box with_title(const Window *w) { return {w->x, w->y - title_height(w), w->w, w->h + title_height(w)}; }
+
+// The title is a tab that's only as wide as it needs to be, and slopes down to the rail.
+struct Tab {
+    int top, h;                         // without the rail
+    int bar, all;                       // how wide, without and with the slope
+    int title_x, letters;               // how many letters of the title fit
+    bool dots;                          // not all of them
+    int minimize, close;                // where the buttons are, from the left
+};
+Tab tab_of(const Window *w) {
+    Tab t = {};
+    t.h = w->spec.title_height - RAIL;
+    t.top = w->y - w->spec.title_height;
+    t.title_x = 12 + ICON + GAP;
+    int slope = gfx_step_width(t.h), others = t.title_x + 12 + GAP + BUTTON + GAP + BUTTON;
+    int room = imax(0, w->w - slope - others), n = static_cast<int>(strlen(w->spec.title));
+    gfx_font(FONT_DISPLAY, 14);
+    auto wide = [&](int letters) { return gfx_text_width(w->spec.title, static_cast<size_t>(letters)); };
+    int title = wide(n);
+    if (title > room) {
+        t.dots = true;
+        int dots = gfx_text_width("...", 3);
+        while (n && wide(n) + dots > room) n--;
+        title = n ? wide(n) + dots : 0;
+    }
+    gfx_font(FONT_SANS);
+    t.letters = n;
+    t.bar = others + title;
+    t.all = t.bar + slope;
+    t.close = t.bar - BUTTON;
+    t.minimize = t.close - GAP - BUTTON;
+    return t;
+}
+bool on_title(const Window *w, int x, int y) {
+    if (!w->framed() || y < w->y - w->spec.title_height || y >= w->y || x < w->x) return false;
+    Tab t = tab_of(w);
+    if (y >= t.top + t.h) return x < w->x + imax(w->w, t.all);
+    return x < w->x + t.bar + gfx_step_edge(y - t.top, t.h);
+}
+TitleButton button_at(const Window *w, int x, int y) {
+    if (!on_title(w, x, y)) return NO_BUTTON;
+    Tab t = tab_of(w);
+    x -= w->x;
+    if (x >= t.close) return x < t.close + BUTTON ? CLOSE : NO_BUTTON;
+    return x >= t.minimize && x < t.minimize + BUTTON ? MINIMIZE : NO_BUTTON;
+}
 Box with_frame(const Window *w) {
     if (!w->framed()) return inside(w);
-    return {w->x - 1, w->y - title_height(w) - 1, w->w + 1 + SHADOW, w->h + title_height(w) + 1 + SHADOW};
+    int up = title_height(w) + SHADOW_BLUR - SHADOW_DOWN;
+    return {w->x - SHADOW, w->y - up, imax(w->w, tab_of(w).all) + 2 * SHADOW, w->h + up + SHADOW_BLUR + SHADOW_DOWN};
 }
 
 // Is this part of the screen filled by the window, with nothing behind it showing?
@@ -102,14 +156,18 @@ void damage_behind(const Window *w, Box b) {
     damage_screen(b);
 }
 
+void damage_title(const Window *w) {
+    if (visible(w) && w->framed()) damage_screen({w->x, w->y - title_height(w), imax(w->w, tab_of(w).all) + 1, title_height(w)});
+}
+
 void damage_frame(const Window *w) {
     if (!visible(w) || !w->framed()) return;
     Box f = with_frame(w);
-    int top = w->y - f.y, bottom = w->y + w->h;
-    damage_screen({f.x, f.y, f.w, top});
-    damage_screen({f.x, w->y, 1, w->h});
-    damage_screen({w->x + w->w, w->y, SHADOW, w->h});
-    damage_screen({f.x, bottom - w->spec.radius, f.w, w->spec.radius + SHADOW});
+    int bottom = w->y + w->h - w->spec.radius, right = w->x + w->w;
+    damage_screen({f.x, f.y, f.w, w->y - f.y});
+    damage_screen({f.x, w->y, w->x - f.x, w->h});
+    damage_screen({right, w->y, f.x + f.w - right, w->h});
+    damage_screen({f.x, bottom, f.w, f.y + f.h - bottom});
 }
 
 void damage_whole(const Window *w) {
@@ -123,58 +181,96 @@ void damage_whole(const Window *w) {
 
 void clip(Box b) { gfx_clip(b.x, b.y, b.w, b.h); }
 
-void draw_frame(const Window *w, Box part) {
-    const WindowSpec &s = w->spec;
-    int top = w->y - s.title_height, all = w->h + s.title_height;
-    uint32_t color = w == focused ? s.title_color : mix(s.title_color, 0x808890, 110);
-    uint32_t text = w == focused ? s.title_text : mix(s.title_text, color, 90);
-    auto rim = [&](Box b) {
-        b = common(b, part);
-        if (empty(b)) return;
-        clip(b);
-        gfx_rect(w->x + 4, top + 4, w->w + 2, all + 2, s.radius + 1, s.shadow);
-        gfx_rect(w->x - 1, top - 1, w->w + 2, all + 2, s.radius + 1, color);
-    };
-    Box f = with_frame(w);
-    int low = w->y + w->h - s.radius;
-    rim({f.x, f.y, f.w, w->y - f.y});
-    rim({f.x, w->y, 1, low - w->y});
-    rim({w->x + w->w, w->y, SHADOW, low - w->y});
-    rim({f.x, low, f.w, f.y + f.h - low});
+// How much of a shadow there is this many pixels past its edge, from 0 to 256: the edge, blurred.
+int past(int pixels) {
+    static constexpr uint16_t blur[2 * SHADOW_BLUR] = {
+    0, 1, 1, 2, 2, 3, 5, 7, 9, 13, 17, 22, 29, 36, 45, 55, 67, 79, 92, 106, 121,
+    135, 150, 164, 177, 189, 201, 211, 220, 227, 234, 239, 243, 247, 249, 251, 253, 254, 254, 255, 255, 256};
+    return pixels < -SHADOW_BLUR ? 0 : pixels >= SHADOW_BLUR ? 256 : blur[pixels + SHADOW_BLUR];
+}
 
-    int middle = top + (s.title_height - 16) / 2;
-    Box title = common({w->x, top, w->w - 2 * BUTTON, s.title_height}, part);
-    if (!empty(title)) {
-        clip(title);
-        gfx_font(FONT_BOLD);
-        gfx_text(w->x + 8, middle, s.title, strlen(s.title), text, 1);
-        gfx_font(FONT_SANS);
+// The shadow follows the slope: it's the window's, plus those of a few strips that make up the tab.
+void draw_shadow(const Window *w, const Tab &t, Box part) {
+    constexpr int STRIPS = 5, DARK = 82;            // of 255
+    struct { int y0, y1, x1; } strips[STRIPS + 1];
+    for (int i = 0; i < STRIPS; i++) {
+        int from = t.h * i / STRIPS, to = t.h * (i + 1) / STRIPS;
+        strips[i] = {t.top + from, t.top + to, w->x + t.bar + gfx_step_edge((from + to) / 2, t.h)};
     }
-    Box buttons = common({w->x + w->w - 2 * BUTTON, top, 2 * BUTTON, s.title_height}, part);
-    if (!empty(buttons)) {
-        clip(buttons);
-        gfx_rect(w->x + w->w - 2 * BUTTON + 9, middle + 9, 9, 1, 0, text);
-        gfx_text(w->x + w->w - 18, middle, "x", 1, text, 1);
+    strips[STRIPS] = {w->y - RAIL, w->y + w->h, w->x + w->w};
+    Box b = common(with_frame(w), part);
+    int low = w->y + w->h - w->spec.radius;
+    for (int y = b.y; y < b.y + b.h; y++) {
+        int row[STRIPS + 1], any = 0;
+        for (int i = 0; i <= STRIPS; i++)
+            any |= row[i] = past(y - SHADOW_DOWN - strips[i].y0) - past(y - SHADOW_DOWN - strips[i].y1);
+        if (!any) continue;
+        // The window itself covers the middle, apart from its round corners.
+        int round = y < low ? 0 : w->spec.radius;
+        bool beside = y >= w->y && y < w->y + w->h;
+        uint32_t *line = scene + y * width;
+        for (int x = b.x; x < b.x + b.w; x++) {
+            if (beside && x >= w->x + round && x < w->x + w->w - round) { x = w->x + w->w - round - 1; continue; }
+            int left = past(x - w->x), sum = 0;
+            for (int i = 0; i <= STRIPS; i++) if (row[i]) sum += row[i] * (left - past(x - strips[i].x1));
+            if (sum > 65536) sum = 65536;
+            line[x] = mix(line[x], w->spec.shadow, static_cast<uint32_t>(sum * DARK >> 16));
+        }
     }
 }
 
-// How many pixels a round corner takes off the end of a row `up` pixels from the bottom.
-int corner(int radius, int up) {
-    int dy = radius - up, inset = 0;
-    if (dy <= 0) return 0;
-    while (inset < radius && (radius - inset) * (radius - inset) + dy * dy > radius * radius) inset++;
-    return inset;
+void draw_frame(const Window *w, Box part) {
+    Tab t = tab_of(w);
+    draw_shadow(w, t, part);
+    part = common({w->x, t.top, imax(w->w, t.all) + 1, w->spec.title_height}, part);
+    if (empty(part)) return;
+    clip(part);
+    uint32_t color = w == focused ? w->spec.title_color : OTHER, text = w == focused ? w->spec.title_text : OTHER_TEXT;
+    gfx_step(w->x, t.top, t.bar, t.h, imin(w->spec.radius, t.h / 2), color);
+    gfx_rect(w->x, t.top + t.h, imax(w->w, t.all), RAIL, 0, color);
+    gfx_symbol(w->x + 12, t.top + (t.h - ICON) / 2, w->terminal ? SYMBOL_TERMINAL : SYMBOL_WINDOW, ICON, text);
+    gfx_font(FONT_DISPLAY, 14);
+    int x = w->x + t.title_x, y = t.top + (t.h - gfx_text_height()) / 2;
+    auto letters = static_cast<size_t>(t.letters);
+    gfx_text(x, y, w->spec.title, letters, text, 1);
+    if (t.dots && letters) gfx_text(x + gfx_text_width(w->spec.title, letters), y, "...", 3, text, 1);
+    gfx_font(FONT_SANS);
+    constexpr TitleButton buttons[] = {MINIMIZE, CLOSE};
+    for (TitleButton button : buttons) {
+        int left = w->x + (button == CLOSE ? t.close : t.minimize), top = t.top + (t.h - BUTTON) / 2;
+        bool over = w == hot && button == hot_button;
+        if (over) gfx_rect(left, top, BUTTON, BUTTON, 2, PINE);
+        gfx_symbol(left + 7, top + 7, button == CLOSE ? SYMBOL_CLOSE : SYMBOL_MINIMIZE, 12, over ? 0xFFFFFF : text);
+    }
 }
 
 void draw_inside(const Window *w, Box part) {
     Box b = common(inside(w), part);
+    int r = w->framed() ? w->spec.radius : 0, low = w->y + w->h - r;
     for (int y = b.y; y < b.y + b.h; y++) {
-        int cut = w->framed() ? corner(w->spec.radius, w->y + w->h - 1 - y) : 0;
-        int left = imax(b.x, w->x + cut), right = imin(b.x + b.w, w->x + w->w - cut);
-        if (right <= left) continue;
-        memcpy(scene + y * width + left, w->pixels + (y - w->y) * w->w + (left - w->x), static_cast<size_t>(right - left) * 4);
+        uint32_t *to = scene + y * width;
+        const uint32_t *from = w->pixels + (y - w->y) * w->w - w->x;
+        int left = b.x, right = b.x + b.w;
+        if (y >= low) {                             // the bottom corners are round
+            auto corner = [&](int x, double dx) {
+                double dy = y - low + 0.5, in = r - square_root(dx * dx + dy * dy) + 0.5;
+                if (in > 0) to[x] = mix(to[x], from[x], in >= 1 ? 255 : static_cast<uint32_t>(in * 255));
+            };
+            for (; left < right && left < w->x + r; left++) corner(left, w->x + r - left - 0.5);
+            for (; right > left && right > w->x + w->w - r; right--) corner(right - 1, right - 1 - (w->x + w->w - r) + 0.5);
+        }
+        memcpy(to + left, from + left, static_cast<size_t>(right - left) * 4);
     }
 }
+
+void draw_dock(const Window *w, Box part) {
+    for (int y = part.y; y < part.y + part.h; y++)
+        for (int x = part.x; x < part.x + part.w; x++) {
+            uint32_t c = w->pixels[y * w->w + x];
+            if (!(c & SEE_THROUGH)) scene[y * width + x] = c;
+        }
+}
+bool on_dock(int x, int y) { return at(dock(), x, y) && !(desktop()->pixels[y * width + x] & SEE_THROUGH); }
 
 void compose(Box b) {
     int from = 0;
@@ -186,7 +282,7 @@ void compose(Box b) {
         draw_inside(w, b);
     }
     Box strip = common(dock(), b);
-    if (!empty(strip)) draw_inside(desktop(), strip);
+    if (!empty(strip)) draw_dock(desktop(), strip);
 }
 
 constexpr int CURSOR_W = 11, CURSOR_H = 17;
@@ -202,6 +298,7 @@ bool pointer_wanted() {
     bool any = false;                   // with only the terminal, there's nothing to point at
     for (int i = 0; i < count; i++) if (layer(order[i]) && visible(order[i])) any = true;
     Window *w = any ? window_at(mouse_x, mouse_y) : nullptr;
+    if (w && w == focused && w->spec.flags & WINDOW_GAME_KEYS && at(inside(w), mouse_x, mouse_y)) return w->spec.flags & WINDOW_CURSOR;
     return any && (!w || w->framed() || w->terminal || w->spec.flags & WINDOW_CURSOR);
 }
 
@@ -300,7 +397,7 @@ void focus_next() {
 void keep_reachable(Window *w) {
     if (!w->framed()) { w->x = w->y = 0; return; }
     int low = height - dock().h;
-    w->x = imax(80 - w->w, imin(width - 80, w->x));
+    w->x = imax(80 - tab_of(w).bar, imin(width - 80, w->x));        // so that you can still get at the title
     w->y = imax(title_height(w), imin(low - 4, w->y));
 }
 
@@ -409,8 +506,9 @@ void minimize(Window *w) {
 }
 
 Window *window_at(int x, int y) {
-    if (at(dock(), x, y)) return desktop();
-    for (int i = count - 1; i >= 0; i--) if (visible(order[i]) && at(with_title(order[i]), x, y)) return order[i];
+    if (on_dock(x, y)) return desktop();
+    for (int i = count - 1; i >= 0; i--)
+        if (visible(order[i]) && (at(inside(order[i]), x, y) || on_title(order[i], x, y))) return order[i];
     return nullptr;
 }
 
@@ -445,7 +543,7 @@ void focus(Window *w) {
     focused = w;
     Window *both[] = {old, w};
     for (Window *x : both) {
-        if (x) damage_frame(x);                                  // it's a different colour
+        if (x) damage_title(x);                                  // it's a different colour
         if (x && x->terminal) x->terminal->dirty = true;        // its cursor shows whether it has the keyboard
     }
     list_changed();
@@ -521,7 +619,7 @@ Window *open_terminal_window(Terminal *t, int w, int h, bool in_front) {
     win->pixels = pixels;
     win->w = w;
     win->h = h;
-    win->spec = {-1, -1, w, h, 0, 0x2A2F3A, 0xD7DAE0, 0x101820, 26, 8, 0, ""};
+    win->spec = {-1, -1, w, h, 0, 0xD3AC69, 0x15201D, 0x041C19, 37, 8, 0, ""};
     if (t == main_terminal) win->spec.flags = WINDOW_FULLSCREEN;
     ksnprintf(win->spec.title, sizeof win->spec.title, "%s", t->title);
     t->window = win;                    // focus() looks at it
@@ -548,6 +646,7 @@ void window_close(Window *w) {
     if (grabbed == w) { grabbed = nullptr; ignoring = mouse_buttons; }
     if (hovered == w) hovered = nullptr;
     if (dragged == w) dragged = nullptr;
+    if (hot == w) hot = nullptr;
     if (Client *c = w->owner ? find_client(w->owner) : nullptr) {
         // What was meant for it isn't for the program's other windows.
         Queue left = c->events;
@@ -622,20 +721,30 @@ void mouse_moved(int dx, int dy, int buttons) {
     bool pressed = buttons && !mouse_buttons;
     mouse_buttons = buttons;
 
+    Window *under = grabbed || dragged ? nullptr : window_at(mouse_x, mouse_y);
+    TitleButton button = under ? button_at(under, mouse_x, mouse_y) : NO_BUTTON;
+    if (!button) under = nullptr;
+    if (under != hot || button != hot_button) {
+        if (hot) damage_title(hot);
+        if (under) damage_title(under);
+        hot = under;
+        hot_button = button;
+    }
+
     if (pressed) {
         Window *w = window_at(mouse_x, mouse_y);
         if (w) {
             if (w->framed() && mouse_y < w->y) {
-                int from_right = w->x + w->w - mouse_x;
+                TitleButton button = button_at(w, mouse_x, mouse_y);
                 ignoring = true;
-                if (from_right <= BUTTON) { ask_to_close(w); return; }
-                if (from_right <= 2 * BUTTON) { minimize(w); return; }
+                if (button == CLOSE) { ask_to_close(w); return; }
+                if (button == MINIMIZE) { minimize(w); return; }
                 dragged = w;
                 drag_x = mouse_x - w->x;
                 drag_y = mouse_y - w->y;
             } else grabbed = w;
             // The dock works on whichever window has the keyboard, so clicking it doesn't change that.
-            if (!at(dock(), mouse_x, mouse_y)) focus(w);
+            if (!on_dock(mouse_x, mouse_y)) focus(w);
         }
     }
     if (dragged) {
@@ -653,8 +762,8 @@ void mouse_moved(int dx, int dy, int buttons) {
         }
     } else if (!ignoring) {
         Window *w = grabbed ? grabbed : window_at(mouse_x, mouse_y);
-        // So that a button doesn't stay lit after the mouse has left.
-        if (hovered && hovered != w) send(hovered, {Event::MOUSE, 0, mouse_x - hovered->x, mouse_y - hovered->y, 0, 0});
+        // So that a button doesn't stay lit after the mouse has left, or something in front is under it.
+        if (hovered && hovered != w) send(hovered, {Event::MOUSE, 0, -1, -1, 0, 0});
         hovered = w;
         if (w) {
             Event e = {Event::MOUSE, 0, mouse_x - w->x, mouse_y - w->y, buttons, 0};

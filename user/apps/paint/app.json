@@ -2,5 +2,6 @@
     "name": "Draw",
     "description": "Draw with the mouse",
     "language": "python",
-    "color": "#E05561"
+    "icon": "icon.png",
+    "color": "#0F766E"
 }

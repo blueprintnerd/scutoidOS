@@ -17,39 +17,64 @@ void push_key(int key) {
     console.send(&m);
 }
 
+// For games, which need to know when a key comes up again.
+void push_held(int key, bool down) {
+    static bool held[KEY_F12 + 1];
+    if (!key || held[key] == down) return;      // while it's down, the keyboard keeps repeating it
+    held[key] = down;
+    Message m;
+    m.type = MSG_KEY_HELD;
+    m.size = 0;
+    m.a[0] = key;
+    m.a[1] = down;
+    console.send(&m);
+}
+
 // ---- PS/2 keyboard (scancode set 1, US layout) ----
 
 const char plain[] = "\0\x1b" "1234567890-=\b\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
 const char shifted[] = "\0\x1b" "!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
 bool shift_left, shift_right, ctrl, alt, caps, extended;
 
+// The key itself, whatever Shift and Ctrl are doing.
+int which_key(uint8_t code, bool ext) {
+    if (code == 0x1D) return KEY_CTRL;
+    if (code == 0x38) return KEY_ALT;
+    if (code == 0x2A || code == 0x36) return ext ? 0 : KEY_SHIFT;       // some keys send a fake one first
+    if (code >= 0x3B && code <= 0x44) return KEY_F1 + code - 0x3B;
+    if (code == 0x57 || code == 0x58) return KEY_F1 + 10 + code - 0x57;
+    if (code == 0x4A) return '-';
+    if (code == 0x4E) return '+';
+    if (!ext) return code < sizeof plain - 1 ? plain[code] : 0;
+    switch (code) {
+    case 0x48: return KEY_UP;
+    case 0x50: return KEY_DOWN;
+    case 0x4B: return KEY_LEFT;
+    case 0x4D: return KEY_RIGHT;
+    case 0x47: return KEY_HOME;
+    case 0x4F: return KEY_END;
+    case 0x49: return KEY_PAGEUP;
+    case 0x51: return KEY_PAGEDOWN;
+    case 0x53: return KEY_DELETE;
+    case 0x1C: return '\n';
+    case 0x35: return '/';
+    default: return 0;
+    }
+}
+
 void keyboard_byte(uint8_t code) {
     if (code == 0xE0) { extended = true; return; }
     bool ext = extended, down = !(code & 0x80);
     extended = false;
     code &= 0x7F;
+    int key = which_key(code, ext);
+    push_held(key, down);
     if (code == 0x1D) { ctrl = down; return; }
     if (code == 0x38) { alt = down; return; }
     if (!ext && code == 0x2A) { shift_left = down; return; }
     if (!ext && code == 0x36) { shift_right = down; return; }
     if (!down) return;
-    if (ext) {
-        switch (code) {
-        case 0x48: push_key(KEY_UP); break;
-        case 0x50: push_key(KEY_DOWN); break;
-        case 0x4B: push_key(KEY_LEFT); break;
-        case 0x4D: push_key(KEY_RIGHT); break;
-        case 0x47: push_key(KEY_HOME); break;
-        case 0x4F: push_key(KEY_END); break;
-        case 0x49: push_key(KEY_PAGEUP); break;
-        case 0x51: push_key(KEY_PAGEDOWN); break;
-        case 0x53: push_key(KEY_DELETE); break;
-        case 0x1C: push_key('\n'); break;
-        case 0x35: push_key('/'); break;
-        default: break;
-        }
-        return;
-    }
+    if (ext) { if (key) push_key(key); return; }
     if (code == 0x0F && (ctrl || alt)) {
         Message m;
         m.type = MSG_SWITCH_WINDOW;

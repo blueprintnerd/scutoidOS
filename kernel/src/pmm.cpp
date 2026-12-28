@@ -6,7 +6,7 @@ uint64_t hhdm;
 namespace {
 
 uint8_t *used;              // one bit per page
-uint64_t pages, total, available, hint;
+uint64_t pages, installed, total, available, hint;
 
 bool test(uint64_t p) { return used[p / 8] >> (p % 8) & 1; }
 void mark(uint64_t p, bool u) {
@@ -21,6 +21,9 @@ void pmm_init(volatile limine_memmap_response *map, uint64_t hhdm_offset) {
     limine_memmap_entry *biggest = nullptr;
     for (uint64_t i = 0; i < map->entry_count; i++) {
         limine_memmap_entry *e = map->entries[i];
+        // The rest isn't always memory: it can be a device's.
+        if (e->type == LIMINE_MEMMAP_USABLE || e->type == LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE || e->type == LIMINE_MEMMAP_EXECUTABLE_AND_MODULES
+            || e->type == LIMINE_MEMMAP_ACPI_RECLAIMABLE || e->type == LIMINE_MEMMAP_ACPI_NVS) installed += e->length / PAGE;
         if (e->type != LIMINE_MEMMAP_USABLE) continue;
         if (!biggest || e->length > biggest->length) biggest = e;
         uint64_t end = (e->base + e->length) / PAGE;
@@ -72,5 +75,6 @@ void pmm_free(uint64_t phys, size_t count) {
     if (first < hint) hint = first;
 }
 
+uint64_t pmm_installed_pages() { return installed; }
 uint64_t pmm_total_pages() { return total; }
 uint64_t pmm_free_pages() { return available; }

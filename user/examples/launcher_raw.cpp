@@ -116,10 +116,10 @@ static bool open_window() {
     spec.x = spec.y = -1;                               // anywhere
     spec.w = WIDTH;
     spec.h = HEIGHT;
-    spec.title_color = 0xC162DE;
-    spec.title_text = 0xFFFFFF;
-    spec.shadow = 0x101820;
-    spec.title_height = 26;
+    spec.title_color = 0xD3AC69;
+    spec.title_text = 0x15201D;
+    spec.shadow = 0x041C19;
+    spec.title_height = 37;
     add(spec.title, "Launcher");
 
     Message m = {};
@@ -163,7 +163,7 @@ static void circle(int cx, int cy, int r, uint32_t color) {
 
 // ---- 5. Letters ------------------------- (lib/fonts.cpp and stb_truetype) ----
 //
-// Each letter is 16 bytes, one per row, and each bit is a pixel. Roboto's letters
+// Each letter is 16 bytes, one per row, and each bit is a pixel. Golos Text's letters
 // are curves instead, and turning those into smooth pixels takes 5000 lines.
 
 static void text(int x, int y, const char *s, uint32_t color, int scale = 1) {
@@ -211,10 +211,10 @@ struct App {
     uint32_t color;
 };
 static const App apps[] = {
-    {"paint", "Paint", 0xE05561},
-    {"example", "Quiz", 0x8CC265},
-    {"componentmall", "Components", 0x4AA5F0},
-    {"ps", "Processes", 0xE5C07B},
+    {"paint", "Paint", 0x0F766E},
+    {"example", "Quiz", 0x0B3B36},
+    {"componentmall", "Components", 0x0F766E},
+    {"ps", "Processes", 0x0B3B36},
 };
 
 struct Box { int x, y, w, h; };
@@ -234,7 +234,7 @@ static unsigned long uptime() {
 static void draw(int mouse_x, int mouse_y, bool button_down, const char *command) {
     // (The toolkit draws somewhere else first and copies it here when it's done, so
     // that moving another window over this one never shows half a picture.)
-    rect(0, 0, WIDTH, HEIGHT, 0x1E2430);
+    rect(0, 0, WIDTH, HEIGHT, 0xFFFFFF);
 
     char line[40];
     unsigned long s = uptime() / 1000;
@@ -242,30 +242,30 @@ static void draw(int mouse_x, int mouse_y, bool button_down, const char *command
     end = add(end, s / 60, 1);
     end = add(end, ":");
     add(end, s % 60, 2);
-    text(12, 14, line, 0xD7DAE0);
+    text(12, 14, line, 0x15201D);
 
     for (int i = 0; i < 4; i++) {
         Box b = app_box(i);
-        rect(b.x, b.y, b.w, b.h, in(b, mouse_x, mouse_y) ? 0x3A4454 : 0x2A3240);
+        rect(b.x, b.y, b.w, b.h, in(b, mouse_x, mouse_y) ? 0xCCD8D4 : 0xE9EFED);
         circle(b.x + 32, b.y + 32, 20, apps[i].color);
         char letter[2] = {apps[i].label[0], '\0'};
-        text(b.x + 24, b.y + 16, letter, 0x11131A, 2);
-        text(b.x + 64, b.y + 24, apps[i].label, 0xFFFFFF);
+        text(b.x + 24, b.y + 16, letter, 0xFFFFFF, 2);
+        text(b.x + 64, b.y + 24, apps[i].label, 0x15201D);
     }
 
     Box b = input_box();
     rect(b.x, b.y, b.w, b.h, 0xFFFFFF);
-    outline(b.x, b.y, b.w, b.h, 0x3B6EA5);
+    outline(b.x, b.y, b.w, b.h, 0x0F766E);
     int n = length(command);
-    if (n) text(b.x + 6, b.y + 7, command, 0x20242C);
-    else text(b.x + 6, b.y + 7, "or type a command and press Enter", 0x8A93A0);
-    rect(b.x + 6 + n * 8, b.y + 7, 2, 16, 0x3B6EA5);                                // caret
+    if (n) text(b.x + 6, b.y + 7, command, 0x15201D);
+    else text(b.x + 6, b.y + 7, "or type a command and press Enter", 0x435550);
+    rect(b.x + 6 + n * 8, b.y + 7, 2, 16, 0x0F766E);                                // caret
 
     b = close_box();
     bool over = in(b, mouse_x, mouse_y);
-    rect(b.x, b.y, b.w, b.h, over ? button_down ? 0xC5D3E6 : 0xE3ECF7 : 0xFFFFFF);
-    outline(b.x, b.y, b.w, b.h, 0x9AA5B4);
-    text(b.x + (b.w - 5 * 8) / 2, b.y + 7, "Close", 0x20242C);
+    rect(b.x, b.y, b.w, b.h, over ? button_down ? 0xCCD8D4 : 0xCCD8D4 : 0xD3DFDB);
+    outline(b.x, b.y, b.w, b.h, 0x64756F);
+    text(b.x + (b.w - 5 * 8) / 2, b.y + 7, "Close", 0x15201D);
 
     // Nothing is visible until the console hears that it changed, and where.
     Message m = {};

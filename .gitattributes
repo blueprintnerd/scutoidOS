@@ -3,3 +3,10 @@
 user/tests/** text eol=lf
 user/apps/** text=auto eol=lf
 user/lib/*.py text eol=lf
+user/libc/** text eol=lf
+*.wad binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.bmp binary

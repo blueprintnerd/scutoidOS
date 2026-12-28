@@ -61,7 +61,8 @@ static Event read_event(uint64_t timeout_ms, bool terminal_only) {
         m.a[1] = terminal_only;
         if (sys_call(console.pid, &m) == E_DEAD) { console.pid = 0; continue; }
         int a = static_cast<int>(m.a[1]), window = gfx_window(static_cast<int>(m.a[4]));
-        if (m.a[0] == Event::KEY) return {Event::KEY, a, 0, 0, 0, window};
+        if (m.a[0] == Event::KEY || m.a[0] == Event::PRESS || m.a[0] == Event::RELEASE)
+            return {static_cast<Event::Type>(m.a[0]), a, 0, 0, 0, window};
         if (m.a[0] == Event::MOUSE) return {Event::MOUSE, 0, a, static_cast<int>(m.a[2]), static_cast<int>(m.a[3]), window};
         return {static_cast<Event::Type>(m.a[0]), 0, 0, 0, 0, window};
     }
@@ -233,6 +234,7 @@ bool next_window(WindowInfo *w) {
     w->id = static_cast<int>(m.a[0]);
     w->focused = m.a[1] & WINDOW_FOCUSED;
     w->minimized = m.a[1] & WINDOW_MINIMIZED;
+    w->terminal = m.a[1] & WINDOW_IS_TERMINAL;
     w->color = static_cast<uint32_t>(m.a[2]);
     memcpy(w->title, m.data, sizeof w->title);
     return true;

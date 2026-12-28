@@ -2,6 +2,7 @@
     "name": "Directory",
     "description": "A window that opens other apps",
     "language": "python",
-    "color": "#3B6EA5",
+    "icon": "icon.png",
+    "color": "#0B3B36",
     "launcher": false
 }

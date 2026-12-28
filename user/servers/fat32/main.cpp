@@ -63,6 +63,40 @@ int64_t mount() {
     return best;
 }
 
+// Is there really nothing on this disk? Looks at both ends, and at places in between.
+bool is_empty(int64_t sectors) {
+    static uint8_t block[BLOCK_MAX * SECTOR];
+    constexpr int64_t ENDS = 2048, PLACES = 16;                 // 1 MB at each end
+    auto zeros = [&](int64_t at) {
+        auto n = static_cast<uint32_t>(sectors - at < BLOCK_MAX ? sectors - at : BLOCK_MAX);
+        if (!block_read(static_cast<uint64_t>(at), n, block)) return false;
+        for (uint32_t i = 0; i < n * SECTOR; i++) if (block[i]) return false;
+        return true;
+    };
+    for (int64_t i = 0; i < ENDS && i < sectors; i += BLOCK_MAX) if (!zeros(i)) return false;
+    for (int64_t i = sectors > ENDS ? sectors - ENDS : 0; i < sectors; i += BLOCK_MAX) if (!zeros(i)) return false;
+    for (int64_t i = 1; i < PLACES; i++) if (!zeros(sectors / PLACES * i)) return false;
+    return true;
+}
+
+// These work without a disk for files. `disk_number` is the one with the files, so put it back.
+int64_t about_disk(Message &m) {
+    if (m.a[0] < 0 || m.a[0] > 1000) return E_NO_DISK;
+    int files_on = disk_number;
+    disk_number = static_cast<int>(m.a[0]);
+    int64_t r = disk_call(MSG_DISK_SIZE, 0, 0), sectors = r;
+    if (r > 0) {
+        bool ours = mounted && disk_number == files_on, empty = !ours && is_empty(sectors);
+        r = 0;
+        if (m.type == MSG_DISK_INFO) {
+            m.a[1] = sectors * SECTOR;
+            m.a[2] = ours ? DISK_SCONE : empty ? DISK_EMPTY : DISK_OTHER;
+        } else r = mounted ? E_EXISTS : !empty ? E_DENIED : fat_format(static_cast<uint64_t>(sectors));
+    } else if (!r) r = E_NO_DISK;
+    disk_number = files_on;
+    return r;
+}
+
 // Whether a message has `count` strings in it.
 bool has_paths(Message &m, int count) {
     for (int i = 0; i < m.size; i++) if (!m.data[i] && !--count) return true;
@@ -78,11 +112,14 @@ void put_item(Message &m, const FatItem &f) {
 }
 
 int64_t handle(Message &m) {
-    if (!has_paths(m, m.type == MSG_FILE_MOVE ? 2 : m.type == MSG_FILE_SPACE ? 0 : 1) && m.type != MSG_FILE_SPACE) return E_INVALID;
+    bool about = m.type == MSG_DISK_INFO || m.type == MSG_DISK_FORMAT;
+    if (!about && !has_paths(m, m.type == MSG_FILE_MOVE ? 2 : m.type == MSG_FILE_SPACE ? 0 : 1) && m.type != MSG_FILE_SPACE) return E_INVALID;
     if (!mounted) {
-        if (int64_t r = mount()) return r;
-        mounted = true;
+        int64_t r = mount();
+        mounted = !r;
+        if (r && !about) return r;
     }
+    if (about) return about_disk(m);
     switch (m.type) {
     case MSG_FILE_INFO: {
         FatItem f;

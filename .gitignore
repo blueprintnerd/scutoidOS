@@ -5,4 +5,9 @@ user/obj/
 esp/
 limine/
 disk.img
+scone.iso
+scone.iso.new
 naime.md
+# Only the free one is yours to give away.
+user/apps/doom/*.wad
+!user/apps/doom/doom1.wad

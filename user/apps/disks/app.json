@@ -1,0 +1,6 @@
+{
+    "name":"Disks",
+    "description":"Format and partition disks",
+    "language": "c++",
+    "color": "#0B3B36"
+}

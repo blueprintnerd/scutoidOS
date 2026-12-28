@@ -172,7 +172,7 @@ int64_t grant(int64_t pid, uint64_t what, uint64_t a, uint64_t b) {
     if (!t || t->state == ZOMBIE) return E_DEAD;
     switch (what) {
     case GRANT_PORTS:
-        if (t->port_ranges == 4 || a > b || b > 0xFFFF) return E_INVALID;
+        if (t->port_ranges == sizeof t->ports / sizeof t->ports[0] || a > b || b > 0xFFFF) return E_INVALID;
         t->ports[t->port_ranges++] = {static_cast<uint32_t>(a), static_cast<uint32_t>(b)};
         if (t == current) cpu_allow_ports(static_cast<uint32_t>(a), static_cast<uint32_t>(b), true);
         break;
@@ -293,6 +293,7 @@ int64_t system_call(uint64_t number, uint64_t a, uint64_t b, uint64_t c, uint64_
     case SYS_INFO: {
         SystemInfo info = system_info;
         info.uptime_ms = clock_ms();
+        info.memory_installed = pmm_installed_pages() * PAGE;
         info.memory_total = pmm_total_pages() * PAGE;
         info.memory_free = pmm_free_pages() * PAGE;
         info.pid = current->pid;

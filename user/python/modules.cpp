@@ -2,6 +2,7 @@
 #include "interp.h"
 #include "scone.h"
 #include "embedded.h"
+#include "images.h"
 
 // The modules written in C++: math, random, time, scone and fb.
 // To add a module: write its functions, then add it to `modules` at the bottom.
@@ -302,15 +303,63 @@ Val g_text_width(Args &a) { // text_width(text, scale=1)
     int64_t scale = a.n > 1 ? a[1].i : 1;
     return Val::integer(gfx_text_width(s.str()->s, static_cast<size_t>(s.str()->n), scale < 1 ? 1 : scale > 64 ? 64 : static_cast<int>(scale)));
 }
-Val g_font(Args &a) {       // 0 Roboto, 1 Roboto Medium, 2 Roboto Mono
-    if (!a[0].is_int() || a[0].i < 0 || a[0].i > 2) return fail("ValueError", "font() takes FONT_SANS, FONT_BOLD or FONT_MONO");
-    gfx_font(static_cast<Font>(a[0].i));
+Val g_font(Args &a) {       // (font, size=0). In the order of Font in scone.h
+    if (!a[0].is_int() || a[0].i < 0 || a[0].i > FONT_DISPLAY) return fail("ValueError", "font() takes FONT_SANS, FONT_BOLD, FONT_MONO or FONT_DISPLAY");
+    if (a.n > 1 && (!a[1].is_int() || a[1].i < 0 || a[1].i > 500)) return fail("ValueError", "font() takes a size from 1 to 500, or 0 for the usual one");
+    gfx_font(static_cast<Font>(a[0].i), a.n > 1 ? static_cast<int>(a[1].i) : 0);
+    return Val::none();
+}
+Val g_symbol(Args &a) {     // symbol(x, y, name, size, color)
+    static constexpr const char *names[] = {"alert", "check", "close", "download", "file", "folder", "image", "info", "maximize", "minimize",
+                                            "person", "search", "settings", "terminal", "window"};
+    if (!a[0].is_num() || !a[1].is_num() || a[2].t != STR || !a[3].is_num() || !a[4].is_int()) return fail("TypeError", "use symbol(x, y, name, size, color)");
+    if (!ready()) return Val();
+    const char *name = a[2].str()->s;
+    int symbol = !strcmp(name, "mark") ? SYMBOL_MARK : !strcmp(name, "scutoidOS") ? SYMBOL_SCUTOIDOS : !strcmp(name, "Scutoid") ? SYMBOL_SCUTOID : 0;
+    for (int i = 0; i < 15; i++) if (!strcmp(name, names[i])) symbol = SYMBOL_ALERT + i;
+    if (!symbol) return fail("ValueError", "there's no symbol called %s", name);
+    gfx_symbol(coord(a[0]), coord(a[1]), static_cast<Symbol>(symbol), coord(a[3]), colour(a[4]));
     return Val::none();
 }
 Val c_text_width(Args &a) { // (text, length, scale=1)
     if (a[0].t != STR || !a[1].is_int() || (a.n > 2 && !a[2].is_int())) return fail("TypeError", "use gfx_text_width(text, length, scale=1)");
     int64_t n = a[1].i < 0 ? 0 : a[1].i > a[0].str()->n ? a[0].str()->n : a[1].i, scale = a.n > 2 ? a[2].i : 1;
     return Val::integer(gfx_text_width(a[0].str()->s, static_cast<size_t>(n), scale < 1 ? 1 : scale > 64 ? 64 : static_cast<int>(scale)));
+}
+// A picture from the app's folder ("cat.png") or the disk ("/cat.png").
+Image *picture(const Val &name) {
+    if (name.t != STR) { fail("TypeError", "expected the name of a picture, not %s", type_name(name)); return nullptr; }
+    Text folder;
+    folder.add(S->folder);
+    folder.add('\0');
+    const char *problem;
+    Image *image = known_image(name.str()->s, &problem, folder.b.d);
+    if (!image) fail("OSError", "%s: %s", name.str()->s, problem);
+    return image;
+}
+Val g_image(Args &a) {      // image(x, y, name, width=-1, height=-1), where -1 is to match the other one
+    bool good = true;
+    for (int64_t i = 0; i < a.n; i++) if (i != 2 && !a[i].is_num()) good = false;
+    if (!good) return fail("TypeError", "use image(x, y, name, width, height)");
+    if (!ready()) return Val();
+    Image *image = picture(a[2]);
+    if (!image) return Val();
+    gfx_image(coord(a[0]), coord(a[1]), image, a.n > 3 ? coord(a[3]) : -1, a.n > 4 ? coord(a[4]) : -1);
+    return Val::none();
+}
+Val g_icon(Args &a) {       // icon(x, y, app, size) -> False if that app has none
+    if (!a[0].is_num() || !a[1].is_num() || a[2].t != STR || !a[3].is_num()) return fail("TypeError", "use icon(x, y, app, size)");
+    if (!ready()) return Val();
+    return Val::boolean(gfx_icon(coord(a[0]), coord(a[1]), a[2].str()->s, coord(a[3])));
+}
+Val g_image_size(Args &a) { // image_size(name) -> (width, height)
+    Image *image = picture(a[0]);
+    if (!image) return Val();
+    auto *t = make<List>(TUPLE);
+    Val out = t;
+    t->v.push(Val::integer(image->w));
+    t->v.push(Val::integer(image->h));
+    return out;
 }
 Val g_clip(Args &a) {       // clip(x, y, w, h) limits drawing; clip() removes the limit
     if (a.n && a.n != 4) return fail("TypeError", "clip() takes 0 or 4 arguments");
@@ -383,8 +432,8 @@ Val g_event(Args &a) {
 const NativeDef fb_functions[] = {
     {"width", g_width, 0, 0}, {"height", g_height, 0, 0}, {"clear", g_clear, 0, 1}, {"pixel", g_pixel, 3, 3},
     {"get", g_get, 2, 2}, {"rect", g_rect, 5, 6}, {"frame", g_frame, 5, 5}, {"line", g_line, 5, 5},
-    {"ellipse", g_ellipse, 5, 6}, {"circle", g_circle, 4, 5}, {"text", g_text, 4, 5}, {"text_width", g_text_width, 1, 2}, {"font", g_font, 1, 1},
-    {"clip", g_clip, 0, 4},
+    {"ellipse", g_ellipse, 5, 6}, {"circle", g_circle, 4, 5}, {"text", g_text, 4, 5}, {"text_width", g_text_width, 1, 2}, {"font", g_font, 1, 2}, {"symbol", g_symbol, 5, 5},
+    {"image", g_image, 3, 5}, {"image_size", g_image_size, 1, 1}, {"icon", g_icon, 4, 4}, {"clip", g_clip, 0, 4},
     {"flush", g_flush, 0, 0}, {"close", g_close, 0, 0}, {"cursor", g_cursor, 1, 1}, {"mouse", g_mouse, 0, 0},
     {"event", g_event, 0, 1}, {"window", g_window, 3, 6}, {"change", g_change, 3, 6}, {"select", g_select, 1, 1},
     {"event_window", g_event_window, 0, 0}, {"screen_width", g_screen_width, 0, 0}, {"screen_height", g_screen_height, 0, 0},
@@ -536,8 +585,8 @@ const NativeDef scone_functions[] = {
     {"gfx_end", g_close, 0, 0}, {"gfx_active", c_gfx_active, 0, 0},
     {"gfx_width", g_width, 0, 0}, {"gfx_height", g_height, 0, 0}, {"gfx_clip", g_clip, 4, 4},
     {"gfx_rect", c_gfx_rect, 6, 6}, {"gfx_get", g_get, 2, 2}, {"gfx_line", g_line, 5, 5},
-    {"gfx_ellipse", g_ellipse, 5, 6}, {"gfx_text", c_gfx_text, 5, 6}, {"gfx_text_width", c_text_width, 2, 3}, {"gfx_font", g_font, 1, 1},
-    {"gfx_flush", g_flush, 0, 0},
+    {"gfx_ellipse", g_ellipse, 5, 6}, {"gfx_text", c_gfx_text, 5, 6}, {"gfx_text_width", c_text_width, 2, 3}, {"gfx_font", g_font, 1, 2}, {"gfx_symbol", g_symbol, 5, 5},
+    {"gfx_image", g_image, 3, 5}, {"gfx_icon", g_icon, 4, 4}, {"image_size", g_image_size, 1, 1}, {"gfx_flush", g_flush, 0, 0},
     {"gfx_cursor", g_cursor, 1, 1}, {nullptr, nullptr, 0, 0},
 };
 
@@ -584,6 +633,7 @@ Val import_native(const char *name) {
             set_attr_in(mod->attrs, "FONT_SANS", Val::integer(FONT_SANS));
             set_attr_in(mod->attrs, "FONT_BOLD", Val::integer(FONT_BOLD));
             set_attr_in(mod->attrs, "FONT_MONO", Val::integer(FONT_MONO));
+            set_attr_in(mod->attrs, "FONT_DISPLAY", Val::integer(FONT_DISPLAY));
         }
         if (m.functions == scone_functions) {
             set_attr_in(mod->attrs, "argv", S->argv);

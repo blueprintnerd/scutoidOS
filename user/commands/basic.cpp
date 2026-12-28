@@ -27,15 +27,26 @@ COMMAND(mem, "show memory use") {
 }
 
 
-COMMAND(ps, "list the running processes") {
+// In hundredths of a MB, rounded, as kprintf has no decimals.
+static uint64_t mb100(uint64_t bytes) { return (bytes * 100 + (1 << 19)) >> 20; }
+
+COMMAND(ps, "list the running processes and the memory in use") {
     static TaskInfo t[64];
     int64_t n = syscall(SYS_TASKS, as_arg(t), 64);
-    print("  pid parent  name       memory     cpu  state\n");
+    print("  pid parent  name                memory      cpu  state\n");
     for (int64_t i = 0; i < n; i++)
-        kprintf("%5d %6d  %-8s %6lu K %4lu.%02lu  %s\n", t[i].pid, t[i].parent,
-                strcmp(t[i].name, "python") ? t[i].name : t[i].first, t[i].memory / 1024,
+        kprintf("%5d %6d  %-15s %4lu.%02lu MB  %4lu.%02lu  %s\n", t[i].pid, t[i].parent,
+                strcmp(t[i].name, "python") ? t[i].name : t[i].first, mb100(t[i].memory) / 100, mb100(t[i].memory) % 100,
                 t[i].cpu_ms / 1000, t[i].cpu_ms / 10 % 100,
                 t[i].state == 'r' ? "running" : t[i].state == 'z' ? "ended" : t[i].state == 's' ? "not started" : "waiting");
+    SystemInfo info = sys_info();
+    const struct { const char *what; uint64_t size; } rows[] = {
+        {"Total RAM", info.memory_installed},
+        {"used by programs", info.memory_total - info.memory_free},
+        {"taken at startup", info.memory_installed - info.memory_total},     // the firmware, the kernel, and the boot files
+        {"free", info.memory_free}};
+    print("\n");
+    for (auto &r : rows) kprintf("  %-20s %5lu.%02lu MB\n", r.what, mb100(r.size) / 100, mb100(r.size) % 100);
 }
 
 static bool ask_init(int type, const char *name = "") {
